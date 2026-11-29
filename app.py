@@ -50,13 +50,14 @@ scheduler = Scheduler(db)
 def init_default_data():
     """Create default users, shifts, and categories if not exists."""
     # Default admin user
-    if not db.get_user('bakbak'):
-        db.create_user('bakbak', hash_password('2857atjpAAA'), is_admin=True)
-    if not db.get_user("christian hammer"):
-        db.create_user("christian hammer", hash_password("christian_not?_"), is_admin=True)
+    if not db.getUser('bakbak'):
+        db.createUser('bakbak', hash_password('2857atjpAAA'), Database.User.UserType.ADMIN)
+    if not db.getUser("christian hammer"):
+        db.createUser("christian hammer", hash_password("christian_not?_"), Database.User.UserType.ADMIN)
 
     # Default shifts
-    shifts = db.get_shifts()
+    shifts = db.getShifts()
+    #TODO: must change default config
     if not shifts and config.get('default_shifts'):
         for shift in config['default_shifts']:
             db.create_shift(shift['name'], shift['start'], shift['end'])
@@ -120,12 +121,12 @@ def login():
         username = request.form.get('username')
         password = request.form.get('password')
 
-        user = db.get_user(username)
-        if user and verify_password(password, user['password_hash']):
+        user = db.getUser(username)
+        if user and verify_password(password, user.passwordHash):
             session.clear()
-            session['user_id'] = user['id']
-            session['username'] = user['username']
-            session['is_admin'] = user['is_admin']
+            session['user_id'] = user.id
+            session['username'] = user.username
+            session['is_admin'] = user.type == Database.User.UserType.ADMIN
             session['language'] = (request.accept_languages.best_match(SUPPORTED_LANGUAGES) or DEFAULT_LANGUAGE)
             session['token'] = generate_session_token()
             session.permanent = True
@@ -141,7 +142,7 @@ def logout():
     session.clear()
     return redirect(url_for('login'))
 
-
+#TODO: need rework
 @app.route('/')
 @login_required
 def roster():
@@ -149,9 +150,9 @@ def roster():
     year = request.args.get('year', date.today().year, type=int)
     month = request.args.get('month', date.today().month, type=int)
 
-    workers = db.get_workers()
+    workers = db.getWorkers()
     schedule = db.get_schedule(year, month)
-    shifts = db.get_shifts()
+    shifts = db.getShifts()
 
     # Calculate validation status
     validation = scheduler.validate_schedule(year, month)

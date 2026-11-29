@@ -103,7 +103,6 @@ header {
 
 .worker-name-header, .status-header {
     position: sticky;
-    left: 0;
     background: #f1f3f5;
     z-index: 10;
 }

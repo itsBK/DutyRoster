@@ -6,24 +6,6 @@ from calendar import monthrange
 from typing import List, Dict, Optional, Any
 
 
-class UserType(IntEnum):
-    NORMAL = 0
-    MODERATOR = 1
-    ADMIN = 2
-
-class ShiftType(IntEnum):
-    UNDEFINED = 0
-    EARLY = 1
-    MIDDLE = 2
-    LATE = 3
-    SPECIAL = 4
-
-class ShiftDayType(IntEnum):
-    UNDEFINED = 0
-    WEEKDAY = 1
-    WEEKEND = 2
-    BOTH = 3
-
 class DayType(IntEnum):
     OFF = 0
     WORKING = 1
@@ -33,6 +15,196 @@ class DayType(IntEnum):
 
 
 class Database:
+
+    class User:
+        class UserType(IntEnum):
+            NORMAL = 0
+            MODERATOR = 1
+            ADMIN = 2
+
+        def __init__(self, dbRow: Dict):
+            self.id: int = dbRow["id"]
+            self.username: str = dbRow["username"]
+            self.passwordHash: str = dbRow["passwordHash"]
+            self.type: Database.User.UserType = dbRow["type"]
+            self.initPasswordChanged: bool = (dbRow["initPasswordChanged"] == 1)
+            self.createdAt: str = dbRow["createdAt"]
+
+        @staticmethod
+        def initTable(cursor: sqlite3.Cursor):
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT UNIQUE NOT NULL,
+                    passwordHash TEXT NOT NULL,
+                    type INTEGER DEFAULT 0,           -- 0:normal, 1:moderator, 2:admin
+                    initPasswordChanged INTEGER DEFAULT 0,  -- boolean
+                    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+
+
+    class Shift:
+        class ShiftType(IntEnum):
+            UNDEFINED = 0
+            EARLY = 1
+            MIDDLE = 2
+            LATE = 3
+            SPECIAL = 4
+
+        class ShiftDayType(IntEnum):
+            UNDEFINED = 0
+            WEEKDAY = 1
+            WEEKEND = 2
+            BOTH = 3
+
+        def __init__(self, dbRow: Dict):
+            self.id: int = dbRow["id"]
+            self.name: str = dbRow["name"]
+            self.startTime: str = dbRow["startTime"]
+            self.endTime: str = dbRow["endTime"]
+            self.shiftType: Database.Shift.ShiftType = dbRow["shiftType"]
+            self.dayType: Database.Shift.ShiftDayType = dbRow["dayType"]
+
+        @staticmethod
+        def initTable(cursor: sqlite3.Cursor):
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS shifts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    startTime TEXT NOT NULL,
+                    endTime TEXT NOT NULL,
+                    shiftType INTEGER NOT NULL,         -- 0:undefined, 1:early, 2:middle, 3:late, 4:special
+                    dayType INTEGER NOT NULL            -- 0:undefined, 1:weekday, 2:weekend, 3:both
+                )
+            ''')
+
+
+    class WorkerCategory:
+        def __init__(self, dbRow: Dict):
+            self.id: int = dbRow["id"]
+            self.name: str = dbRow["name"]
+            self.hours: int = dbRow["hours"]
+            self.perWeek: bool = (dbRow["perWeek"] == 1)
+
+        @staticmethod
+        def initTable(cursor: sqlite3.Cursor):
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS workerCategories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    hours INTEGER NOT NULL,
+                    perWeek INTEGER DEFAULT 1           -- boolean: 1:week, 0:month
+                )
+            ''')
+
+
+    class WorkerShift:
+        """only initalize using Worker.getShifts() method """
+        def __init__(self, dbRow: Dict):
+            self.workerId: int = dbRow["workerId"]
+            self.shiftId: int = dbRow["shiftId"]
+            self.force: bool = dbRow["force"] == 1
+            self.preferred: bool = dbRow["preferred"] == 1
+            self.shift = Database.Shift(dbRow)
+
+        @staticmethod
+        def initTable(cursor: sqlite3.Cursor):
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS workerShifts (
+                    workerId INTEGER NOT NULL,
+                    shiftId INTEGER NOT NULL,
+                    force INTEGER DEFAULT 0,            -- boolean, true when the admin forces this shift to be assigned (when appicable)
+                    preferred INTEGER DEFAULT 0,        -- boolean, true when the worker desires this shift
+
+                    PRIMARY KEY(workerId, shiftId),
+                    FOREIGN KEY(workerId) REFERENCES workers(id),
+                    FOREIGN KEY(shiftId) REFERENCES shifts(id)
+                )
+            ''')
+
+
+    class Worker:
+        def __init__(self, dbRow: Dict):
+            self.id: int = dbRow["id"]
+            self.employeeNumber: int = dbRow["employeeNumber"]
+            self.name: str = dbRow["name"]
+            self.workerCategoryId: int = dbRow["workerCategoryId"]
+            self.createdAt: str = dbRow["createdAt"]
+
+            self.workerShifts: List[Database.WorkerShift] = []
+
+
+        def getShifts(self, cursor: sqlite3.Cursor) -> List[Database.WorkerShift]:
+            if self.workerShifts:
+                return self.workerShifts
+            
+            result = cursor.execute("""
+                    SELECT * FROM workerShifts ws
+                    LEFT JOIN shifts s
+                    ON ws.shiftId = s.id
+                    ORDER BY s.startTime
+                    WHERE ws.workerId = ?""", (self.id,)).fetchall()
+            self.workerShifts = [Database.WorkerShift(row) for row in result]
+            return self.workerShifts
+
+
+        def getPreferredShiftId(self, cursor: sqlite3.Cursor) -> Optional[Database.WorkerShift]:
+            if not self.workerShifts:
+                self.getShifts(cursor)
+
+            for ws in self.workerShifts:
+                if ws.preferred:
+                    return ws
+
+            return None
+
+        @staticmethod
+        def initTable(cursor: sqlite3.Cursor):
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS workers (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    employeeNumber INTEGER DEFAULT 0,
+                    name TEXT NOT NULL,
+                    workerCategoryId INTEGER NOT NULL,
+                    createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+
+                    FOREIGN KEY(workerCategoryId) REFERENCES workerCategories(id)
+                )
+            ''')
+
+
+    class Schedule:
+        @staticmethod
+        def initTable(cursor: sqlite3.Cursor):
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS schedule (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    workerId INTEGER NOT NULL,
+                    date DATE NOT NULL,
+                    type INTEGER DEFAULT 0,             -- 0:off, 1:working, 2:sick, 3:vacation, 4:specialVacation
+                    shiftId INTEGER DEFAULT NULL,
+                    userOverride INTEGER DEFAULT 0,     -- boolean
+        
+                    UNIQUE(workerId, date),
+                    FOREIGN KEY(workerId) REFERENCES workers(id),
+                    FOREIGN KEY(shiftId) REFERENCES shifts(id)
+                )
+            ''')
+
+            # Staffing requirements table
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS staffingRequirements (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    shiftType INTEGER DEFAULT 0,        -- 0:undefined, 1:early, 2:middle, 3:late, 4:special
+                    workersNeeded INTEGER NOT NULL,
+
+                    UNIQUE(shiftType, workersNeeded)
+                )
+            ''')
+
+
+
     def __init__(self, path: str):
         self.path = path
         self.conn = sqlite3.connect(path, check_same_thread=False)
@@ -45,29 +217,9 @@ class Database:
         cursor = self.conn.cursor()
 
         # Users table
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT UNIQUE NOT NULL,
-                passwordHash TEXT NOT NULL,
-                type INTEGER DEFAULT 0,           -- 0:normal, 1:moderator, 2:admin
-                initPasswordChanged INTEGER DEFAULT 0,  -- boolean
-                createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        ''')
-
-        # Workers table
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS workers (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                employeeNumber INTEGER DEFAULT 0,
-                name TEXT NOT NULL,
-                workerCategoryId INTEGER NOT NULL,
-                createdAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-
-                FOREIGN KEY(workerCategoryId) REFERENCES workerCategories(id)
-            )
-        ''')
+        Database.User.initTable(cursor)
+        # Shifts table
+        Database.Shift.initTable(cursor)
 
         # Linking users to workers
         # a worker could be a user but doesn't have to and the opposite is also true
@@ -83,83 +235,17 @@ class Database:
         ''')
 
         # worker categories table (hours-per-week/month worker groups)
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS workerCategories (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                hours INTEGER NOT NULL,
-                perWeek INTEGER DEFAULT 1           -- boolean: 1:week, 0:month
-            )
-        ''')
-
-        # Shifts table
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS shifts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                startTime TEXT NOT NULL,
-                endTime TEXT NOT NULL,
-                shiftType INTEGER NOT NULL,         -- 0:undefined, 1:early, 2:middle, 3:late, 4:special
-                dayType INTEGER NOT NULL            -- 0:undefined, 1:weekday, 2:weekend, 3:both
-            )
-        ''')
-
+        Database.WorkerCategory.initTable(cursor)
+        # Workers table
+        Database.Worker.initTable(cursor)
         # Shifts preferences table
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS workerShifts (
-                workerId INTEGER NOT NULL,
-                shiftId INTEGER NOT NULL,
-                force INTEGER DEFAULT 0,            -- boolean, true when the admin forces this shift to be assigned (when appicable)
-                preferred INTEGER DEFAULT 0,        -- boolean, true when the worker desires this shift
-
-                PRIMARY KEY(workerId, shiftId),
-                FOREIGN KEY(workerId) REFERENCES workers(id),
-                FOREIGN KEY(shiftId) REFERENCES shifts(id)
-            )
-        ''')
-
+        Database.WorkerShift.initTable(cursor)
         # Schedule table (worker-day-shift assignments)
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS schedule (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-
-                workerId INTEGER NOT NULL,
-                date DATE NOT NULL,
-                type INTEGER DEFAULT 0,             -- 0:off, 1:working, 2:sick, 3:vacation, 4:specialVacation
-                shiftId INTEGER DEFAULT NULL,
-
-                userOverride INTEGER DEFAULT 0,     -- boolean
-
-                UNIQUE(workerId, date),
-                FOREIGN KEY(workerId) REFERENCES workers(id),
-                FOREIGN KEY(shiftId) REFERENCES shifts(id)
-            )
-        ''')
-
-        # Staffing requirements table
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS staffingRequirements (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                shiftType INTEGER DEFAULT 0,        -- 0:undefined, 1:early, 2:middle, 3:late, 4:special
-                workersNeeded INTEGER NOT NULL,
-
-                UNIQUE(shiftType, workersNeeded)
-            )
-        ''')
-
-        # Working hours configuration
-        # cursor.execute('''
-        #     CREATE TABLE IF NOT EXISTS workingHours (
-        #         dayType TEXT PRIMARY KEY,
-        #         startTime TEXT NOT NULL,
-        #         endTime TEXT NOT NULL
-        #     )
-        # ''')
-
+        Database.Schedule.initTable(cursor)
         self.conn.commit()
 
     # User operations
-    def createUser(self, username: str, password_hash: str, userType: UserType = UserType.NORMAL) -> Optional[int]:
+    def createUser(self, username: str, password_hash: str, userType: User.UserType = User.UserType.NORMAL) -> Optional[int]:
         cursor = self.conn.cursor()
         row = cursor.execute(
             "INSERT OR IGNORE INTO users (username, passwordHash, type) VALUES (?, ?, ?) RETURNING id",
@@ -180,11 +266,14 @@ class Database:
         return True if result.rowcount > 0 else False
 
 
-    def getUser(self, username: str) -> Optional[Dict]:
+    def getUser(self, username: str | None) -> Optional[Database.User]:
+        if not username:
+            return None
+
         cursor = self.conn.cursor()
         cursor.execute("SELECT * FROM users WHERE username = ?", (username,))
         row = cursor.fetchone()
-        return dict(row) if row else None
+        return Database.User(dict(row)) if row else None
 
     def getUserById(self, userId: int) -> Optional[Dict]:
         cursor = self.conn.cursor()
@@ -194,7 +283,7 @@ class Database:
 
 
     # Worker operations
-    def getWorkers(self) -> List[Dict]:
+    def getWorkers(self) -> List[Worker]:
         cursor = self.conn.cursor()
         cursor.execute('''
             SELECT w.*, c.name as categoryName, c.hours, c.perWeek
@@ -202,13 +291,13 @@ class Database:
             LEFT JOIN workerCategories c ON w.workerCategoryId = c.id
             ORDER BY w.name
         ''')
-        return [dict(row) for row in cursor.fetchall()]
+        return [Database.Worker(dict(row)) for row in cursor.fetchall()]
 
-    def getWorker(self, worker_id: int) -> Optional[Dict]:
+    def getWorker(self, workerId: int) -> Optional[Worker]:
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM workers WHERE id = ?", (worker_id,))
+        cursor.execute("SELECT * FROM workers WHERE id = ?", (workerId,))
         row = cursor.fetchone()
-        return dict(row) if row else None
+        return Database.Worker(dict(row)) if row else None
 
     def createWorker(self, employeeNumber: int, name: str, workerCategoryId: int) -> Optional[int]:
         cursor = self.conn.cursor()
@@ -237,10 +326,10 @@ class Database:
         self.conn.commit()
 
     # Category operations
-    def getCategories(self) -> List[Dict]:
+    def getCategories(self) -> List[WorkerCategory]:
         cursor = self.conn.cursor()
         cursor.execute("SELECT * FROM workerCategories ORDER BY name")
-        return [dict(row) for row in cursor.fetchall()]
+        return [Database.WorkerCategory(dict(row)) for row in cursor.fetchall()]
 
     def createCategory(self, name: str, hours: int, perWeek: bool) -> Optional[int]:
         ''':param perWeek: hours goal per week or per month'''
@@ -263,12 +352,12 @@ class Database:
         return True if result.rowcount > 0 else False
 
     # Shift operations
-    def getShifts(self) -> List[Dict]:
+    def getShifts(self) -> List[Shift]:
         cursor = self.conn.cursor()
         cursor.execute("SELECT * FROM shifts ORDER BY startTime")
-        return [dict(row) for row in cursor.fetchall()]
+        return [Database.Shift(dict(row)) for row in cursor.fetchall()]
 
-    def createShift(self, name: str, startTime: str, endTime: str, shiftType: ShiftType, dayType: ShiftDayType) -> Optional[int]:
+    def createShift(self, name: str, startTime: str, endTime: str, shiftType: Shift.ShiftType, dayType: Shift.ShiftDayType) -> Optional[int]:
         cursor = self.conn.cursor()
         row = cursor.execute("""
             INSERT INTO shifts (name, startTime, endTime, shiftType, dayType)
@@ -278,7 +367,7 @@ class Database:
         self.conn.commit()
         return row["id"] if row else None
 
-    def updateShift(self, shiftId: int, newName: str, startTime: str, endTime: str, shiftType: ShiftType, dayType: ShiftDayType) -> bool:
+    def updateShift(self, shiftId: int, newName: str, startTime: str, endTime: str, shiftType: Shift.ShiftType, dayType: Shift.ShiftDayType) -> bool:
         ''':return: True on success'''
         cursor = self.conn.cursor()
         result = cursor.execute(
@@ -338,7 +427,7 @@ class Database:
         result = cursor.execute("SELECT * FROM staffingRequirements ORDER BY shiftType, workersNeeded")
         return [dict(row) for row in cursor.fetchall()]
 
-    def setStaffingRequirement(self, shiftType: ShiftType, workersNeeded: int) -> bool:
+    def setStaffingRequirement(self, shiftType: Shift.ShiftType, workersNeeded: int) -> bool:
         cursor = self.conn.cursor()
         result = cursor.execute('''
             INSERT OR REPLACE INTO staffingRequirements (shiftType, workersNeeded)

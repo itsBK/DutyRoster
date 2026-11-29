@@ -10,8 +10,10 @@ def hash_password(password: str) -> str:
     return hashed.decode('utf-8')
 
 
-def verify_password(password: str, hashed: str) -> bool:
+def verify_password(password: str | None, hashed: str) -> bool:
     """Verify a password against its bcrypt hash."""
+    if not password:
+        return False
     return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
 
 

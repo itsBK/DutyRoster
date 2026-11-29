@@ -12,9 +12,5 @@
     {"name": "Morning", "start": "06:00", "end": "14:00"},
     {"name": "Afternoon", "start": "14:00", "end": "22:00"},
     {"name": "Night", "start": "22:00", "end": "06:00"}
-  ],
-  "working_hours": {
-    "weekday": {"start": "06:00", "end": "22:00"},
-    "weekend": {"start": "08:00", "end": "20:00"}
-  }
+  ]
 }

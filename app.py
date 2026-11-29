@@ -62,11 +62,6 @@ def init_default_data():
         for shift in config['default_shifts']:
             db.create_shift(shift['name'], shift['start'], shift['end'])
 
-    # Default working hours
-    working_hours = db.get_working_hours()
-    if not working_hours and config.get('working_hours'):
-        for day_type, hours in config['working_hours'].items():
-            db.set_working_hours(day_type, hours['start'], hours['end'])
 
 init_default_data()
 

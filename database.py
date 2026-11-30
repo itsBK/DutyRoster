@@ -21,6 +21,7 @@ class Database:
             NORMAL = 0
             MODERATOR = 1
             ADMIN = 2
+            MASTER = 3
 
         def __init__(self, dbRow: Dict):
             self.id: int = dbRow["id"]
@@ -175,6 +176,41 @@ class Database:
 
 
     class Schedule:
+        class Entry:
+            def __init__(self, dbRow: Dict):
+                self.id: int = dbRow["id"]
+                self.type: DayType = DayType(dbRow["type"])
+                self.shiftId: int = dbRow["shiftId"]
+                self.userOverride: bool = dbRow["userOverride"] == 1
+
+        def __init__(self, cursor: sqlite3.Cursor, year: int, month: int):
+            startDate = date(year, month, 1)
+            _, days_in_month = monthrange(year, month)
+            endDate = date(year, month, days_in_month)
+
+            result = cursor.execute('''
+                SELECT scd.*,
+                    w.name as workerName, w.employeeNumber as employeeNumber, w.workerCategoryId,
+                    sh.name as shiftName, sh.startTime as shiftStart, sh.endTime as shiftEnd,
+                    wCtg.name as categoryName, wCtg.hours as categoryHours, wCtg.perWeek as isHoursPerWeek
+                FROM schedule scd
+                JOIN workers w ON scd.workerId = w.id
+                LEFT JOIN shifts sh ON scd.shiftId = sh.id
+                LEFT JOIN workerCategories wCtg ON w.workerCategoryId = wCtg.id
+                WHERE scd.date >= ? AND scd.date <= ?
+                ORDER BY scd.date, workerGroupId, workerName
+            ''', (startDate.isoformat(), endDate.isoformat()))
+        
+            self._data: Dict[int, Dict[str, Database.Schedule.Entry]] = {}
+            for entry in result.fetchall():
+                workerId = entry['workerId']
+                if workerId not in self._data:
+                    self._data[workerId] = {}
+                self._data[workerId][entry['date']] = Database.Schedule.Entry(dict(entry))
+
+        def getEntriesBy(self, workerId: int) -> Dict[str, Entry]:
+            return self._data[workerId]
+
         @staticmethod
         def initTable(cursor: sqlite3.Cursor):
             cursor.execute('''
@@ -308,19 +344,17 @@ class Database:
         self.conn.commit()
         return row["id"] if row else None
 
-    #TODO: check this function
-    def updateWorker(self, worker_id: int, **kwargs):
+    def updateWorker(self, workerId: int, **kwargs):
         '''WARNING: needs checking'''
         fields = []
         values = []
         for key, value in kwargs.items():
-            if key in ('name', 'shift_preference', 'work_days_per_month', 'category_id',
-                       'on_vacation', 'vacation_start', 'vacation_end'):
+            if key in ('name', 'employeeNumber', 'workerCategoryId'):
                 fields.append(f"{key} = ?")
                 values.append(value)
         if not fields:
             return
-        values.append(worker_id)
+        values.append(workerId)
         cursor = self.conn.cursor()
         cursor.execute(f"UPDATE workers SET {', '.join(fields)} WHERE id = ?", values)
         self.conn.commit()
@@ -380,34 +414,10 @@ class Database:
         return True if result.rowcount > 0 else False
 
     # Schedule operations
-    def getSchedule(self, year: int, month: int) -> Dict[int, Dict[str, Any]]:
-        """Get schedule for a month, organized by worker_id -> {date: schedule_entry}."""
-        startDate = date(year, month, 1)
-        _, days_in_month = monthrange(year, month)
-        endDate = date(year, month, days_in_month)
-
+    def getSchedule(self, year: int, month: int) -> Database.Schedule:
+        """Get schedule for a month, organized by workerId -> {date: schedule_entry}."""
         cursor = self.conn.cursor()
-        cursor.execute('''
-            SELECT scd.*,
-                w.name as workerName, w.employeeNumber as employeeNumber, w.workerCategoryId,
-                sh.name as shiftName, sh.startTime as shiftStart, sh.endTime as shiftEnd,
-                wCtg.name as categoryName, wCtg.hours as categoryHoues, wCtg.perWeek as isHoursPerWeek
-            FROM schedule scd
-            JOIN workers w ON scd.workerId = w.id
-            LEFT JOIN shifts sh ON scd.shiftId = sh.id
-            LEFT JOIN workerCategories wCtg ON w.workerCategoryId = wCtg.id
-            WHERE scd.date >= ? AND scd.date <= ?
-            ORDER BY scd.date, workerGroupId, w.name
-        ''', (startDate.isoformat(), endDate.isoformat()))
-
-        schedule = {}
-        for entry in cursor.fetchall():
-            workerId = entry['workerId']
-            if workerId not in schedule:
-                schedule[workerId] = {}
-            schedule[workerId][entry['date']] = dict(entry)
-
-        return schedule
+        return Database.Schedule(cursor, year, month)
 
     def setScheduleEntry(self, workerId: int, dateStr: str, type: DayType,
                          shiftId: int, userOverride: bool) -> bool:

@@ -166,14 +166,13 @@ class Scheduler:
 
     def validate_schedule(self, year: int, month: int) -> Dict[int, Dict]:
         """Validate the current schedule and return status for each worker."""
-        workers = self.db.get_workers()
+        workers = self.db.getWorkers()
         month_days = self.get_days_in_month(year, month)
-        schedule = self.db.get_schedule(year, month)
+        schedule = self.db.getSchedule(year, month)
         results = {}
 
         for worker in workers:
-            worker_id = worker['id']
-            worker_schedule = schedule.get(worker_id, {})
+            worker_schedule = schedule.get(worker.id, {})
 
             unassigned = 0
             for day in month_days:
@@ -182,8 +181,8 @@ class Scheduler:
                     unassigned += 1
 
             if unassigned > 0:
-                results[worker_id] = {'status': 'error', 'unassigned_days': unassigned}
+                results[worker.id] = {'status': 'error', 'unassigned_days': unassigned}
             else:
-                results[worker_id] = {'status': 'ok', 'unassigned_days': 0}
+                results[worker.id] = {'status': 'ok', 'unassigned_days': 0}
 
         return results

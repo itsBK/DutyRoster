@@ -11,8 +11,11 @@ from flask import Flask, render_template, request, redirect, url_for, session, f
 from werkzeug.middleware.proxy_fix import ProxyFix
 import calendar
 from auth import hash_password, verify_password, generate_session_token
-from database import Database
+from database import Database, DayType
 from scheduler import Scheduler
+
+
+
 
 # Load configuration
 def load_config(config_file: str) -> dict:
@@ -26,9 +29,12 @@ def load_config(config_file: str) -> dict:
 
 # Initialize app
 config = load_config('config.json')
+load_dotenv()   # load .env file
+
 SUPPORTED_LANGUAGES: List[str] = config["supported_languages"]
 DEFAULT_LANGUAGE = config["default_language"]
-load_dotenv()   # load .env file
+MASTER_USER = os.environ["MASTER_USER"]
+MASTER_PASSWORD_HASH = os.environ["MASTER_PASSWORD_HASH"]
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ["FLASK_SECRET_KEY"]
@@ -41,8 +47,7 @@ app.wsgi_app = ProxyFix(
     app.wsgi_app, x_for=1, x_proto=1, x_host=0, x_port=0, x_prefix=0
 )
 
-# Initialize database and scheduler
-#db = Database(args.db)
+
 db = Database("roster.db")
 scheduler = Scheduler(db)
 
@@ -50,18 +55,18 @@ scheduler = Scheduler(db)
 def init_default_data():
     """Create default users, shifts, and categories if not exists."""
     # Default admin user
-    if not db.getUser('bakbak'):
-        db.createUser('bakbak', hash_password('2857atjpAAA'), Database.User.UserType.ADMIN)
+    #TODO: no default users. all users are made up on the spot from MASTER_USER.
+    #TODO: implement adding users logic (signup.html)
     if not db.getUser("christian hammer"):
         db.createUser("christian hammer", hash_password("christian_not?_"), Database.User.UserType.ADMIN)
 
     # Default shifts
     shifts = db.getShifts()
-    #TODO: must change default config
     if not shifts and config.get('default_shifts'):
         for shift in config['default_shifts']:
-            db.create_shift(shift['name'], shift['start'], shift['end'])
-
+            db.createShift(shift['name'], shift['start'], shift['end'],
+                        Database.Shift.ShiftType.UNDEFINED,
+                        Database.Shift.ShiftDayType.BOTH)
 
 init_default_data()
 
@@ -72,18 +77,18 @@ def get_weekday(year, month, day):
     return calendar.day_abbr[date(year, month, day).weekday()]
 
 
-def get_cell(worker, day, year, month, schedule):
+def get_cell(worker: Database.Worker, year, month, day, schedule: Database.Schedule):
     """Get schedule cell for a worker on a given day."""
-    worker_schedule = schedule.get(worker['id'], {})
+    worker_schedule = schedule.getEntriesBy(worker.id)
     date_str = date(year, month, day).isoformat()
     return worker_schedule.get(date_str)
 
-
-def get_cell_status(worker, day, year, month, schedule):
+#TODO: check this function
+def get_cell_status(worker: Database.Worker, year, month, day, schedule):
     """Get status class for a schedule cell."""
-    cell = get_cell(worker, day, year, month, schedule)
+    cell = get_cell(worker, year, month, day, schedule)
     if cell:
-        return cell['status']
+        return cell.type
 
     # Check vacation
     if scheduler.is_vacation_day(worker, date(year, month, day)):
@@ -116,12 +121,24 @@ def login():
         username = request.form.get('username')
         password = request.form.get('password')
 
+        if username == MASTER_USER and verify_password(password, MASTER_PASSWORD_HASH):
+            session.clear()
+            session['user_id'] = 0
+            session['username'] = MASTER_USER
+            session['is_admin'] = True
+            session['is_masterAdmin'] = True
+            session['language'] = (request.accept_languages.best_match(SUPPORTED_LANGUAGES) or DEFAULT_LANGUAGE)
+            session['token'] = generate_session_token()
+            session.permanent = True
+            return redirect(url_for('roster'))
+
         user = db.getUser(username)
         if user and verify_password(password, user.passwordHash):
             session.clear()
             session['user_id'] = user.id
             session['username'] = user.username
             session['is_admin'] = user.type == Database.User.UserType.ADMIN
+            session['is_masterAdmin'] = False
             session['language'] = (request.accept_languages.best_match(SUPPORTED_LANGUAGES) or DEFAULT_LANGUAGE)
             session['token'] = generate_session_token()
             session.permanent = True
@@ -146,7 +163,7 @@ def roster():
     month = request.args.get('month', date.today().month, type=int)
 
     workers = db.getWorkers()
-    schedule = db.get_schedule(year, month)
+    schedule = db.getSchedule(year, month)
     shifts = db.getShifts()
 
     # Calculate validation status
@@ -167,10 +184,49 @@ def roster():
                            today=date.today())
 
 
+@app.route('/workers')
+@login_required
+def workers():
+    """Worker management page."""
+    workers_list = db.get_workers()
+    shifts = db.get_shifts()
+    categories = db.get_categories()
+
+    return render_template('workers.html',
+                           workers=workers_list,
+                           shifts=shifts,
+                           categories=categories)
+
+
+@app.route('/settings')
+@login_required
+def settings():
+    """Settings page for shifts, categories, and staffing requirements."""
+    shifts = db.get_shifts()
+    categories = db.get_categories()
+    staffing = db.get_staffing_requirements()
+    working_hours = db.get_working_hours()
+
+    return render_template('settings.html',
+                           shifts=shifts,
+                           categories=categories,
+                           staffing=staffing,
+                           working_hours=working_hours)
+
+#TODO: complete language change in all templates
+@app.route('/set-language/<language>')
+@login_required
+def set_language(language: str):
+    if language in SUPPORTED_LANGUAGES:
+        session["language"] = language
+    return redirect(url_for('roster'))
+
+
+
 @app.route('/api/workers', methods=['GET'])
 @login_required
 def get_workers_api():
-    workers = db.get_workers()
+    workers = db.getWorkers()
     return jsonify(workers)
 
 
@@ -178,11 +234,10 @@ def get_workers_api():
 @login_required
 def create_worker_api():
     data = request.json
-    worker_id = db.create_worker(
+    worker_id = db.createWorker(
+        employeeNumber=data.get('employeeNumber'),
         name=data['name'],
-        shift_preference=data.get('shift_preference'),
-        work_days_per_month=data.get('work_days_per_month', 20),
-        category_id=data.get('category_id')
+        workerCategoryId=data.get('categoryId')
     )
     return jsonify({'id': worker_id}), 201
 
@@ -191,7 +246,7 @@ def create_worker_api():
 @login_required
 def update_worker_api(worker_id):
     data = request.json
-    db.update_worker(worker_id, **data)
+    db.updateWorker(worker_id, **data)
     return jsonify({'success': True})
 
 
@@ -199,7 +254,7 @@ def update_worker_api(worker_id):
 @login_required
 def set_vacation_api(worker_id):
     data = request.json
-    db.update_worker(
+    db.updateWorker(
         worker_id,
         on_vacation=data.get('on_vacation', 0),
         vacation_start=data.get('vacation_start'),
@@ -212,12 +267,12 @@ def set_vacation_api(worker_id):
 @login_required
 def set_schedule_api():
     data = request.json
-    db.set_schedule_entry(
-        worker_id=data['worker_id'],
-        date_str=data['date'],
-        shift_id=data.get('shift_id'),
-        status=data.get('status', 'working'),
-        user_override=data.get('user_override', False)
+    db.setScheduleEntry(
+        workerId=data['workerId'],
+        dateStr=data['date'],
+        type=data.get('type', DayType.WORKING),
+        shiftId=data.get('shiftId'),
+        userOverride=data.get('userOverride', False)
     )
     return jsonify({'success': True})
 
@@ -306,42 +361,7 @@ def set_working_hours_api():
     return jsonify({'success': True})
 
 
-@app.route('/workers')
-@login_required
-def workers():
-    """Worker management page."""
-    workers_list = db.get_workers()
-    shifts = db.get_shifts()
-    categories = db.get_categories()
 
-    return render_template('workers.html',
-                           workers=workers_list,
-                           shifts=shifts,
-                           categories=categories)
-
-
-@app.route('/settings')
-@login_required
-def settings():
-    """Settings page for shifts, categories, and staffing requirements."""
-    shifts = db.get_shifts()
-    categories = db.get_categories()
-    staffing = db.get_staffing_requirements()
-    working_hours = db.get_working_hours()
-
-    return render_template('settings.html',
-                           shifts=shifts,
-                           categories=categories,
-                           staffing=staffing,
-                           working_hours=working_hours)
-
-#TODO: complete language change in all templates
-@app.route('/set-language/<language>')
-@login_required
-def set_language(language: str):
-    if language in SUPPORTED_LANGUAGES:
-        session["language"] = language
-    return redirect(url_for('roster'))
 
 @app.route("/testing")
 @login_required

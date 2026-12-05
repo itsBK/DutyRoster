@@ -23,21 +23,59 @@
                 <table class="settings-table">
                     <thead>
                         <tr>
+                            <th>Type</th>
                             <th>Name</th>
                             <th>Start Time</th>
                             <th>End Time</th>
+                            <th>Shift Type</th>
+                            <th>Day Type</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
+                        {# TODO: move this to a helper function in app.py #}
+                        {# find the first type that has more than 0 entries #}
+                        {% set ns = namespace(currentCount = 0, currentType = 0) %}
+                        {% for shiftType, typeCount in shiftTypeCounts.items() %}
+                            {% set ns.currentType = shiftType %}
+                            {% set ns.currentCount = ns.currentCount + typeCount %}
+                            {% if ns.currentCount != 0 %}
+                                {% break %}
+                            {% endif %}
+                        {% endfor %}
+
                         {% for shift in shifts %}
                         <tr>
+                            {% if loop.index0 == 0 %}
+                            <td rowspan="{{ shiftTypeCounts[ns.currentType] }}" scope="rowgroup">{{ ShiftType(shift.shiftType).name }}</td>
+                            {% elif loop.index0 == ns.currentCount %}
+                                {% for i in range(ns.currentType, shiftTypeCounts | length) %}
+                                    {% set ns.currentType = ns.currentType + 1 %}
+                                    {% if shiftTypeCounts[ns.currentType] > 0 %}
+                                        {% set ns.currentCount = ns.currentCount + shiftTypeCounts[ns.currentType] %}
+                                        {% break %}
+                                    {% endif %}
+                                {% endfor %}
+                            <td rowspan="{{ shiftTypeCounts[ns.currentType] }}" scope="rowgroup">{{ ShiftType(shift.shiftType).name }}</td>
+                            {% endif %}
                             <td><input type="text" value="{{ shift.name }}" id="shift-name-{{ shift.id }}"></td>
-                            <td><input type="time" value="{{ shift.start_time }}" id="shift-start-{{ shift.id }}"></td>
-                            <td><input type="time" value="{{ shift.end_time }}" id="shift-end-{{ shift.id }}"></td>
-                            <td>
-                                <button onclick="saveShift({{ shift.id }})" class="btn btn-small">Save</button>
-                            </td>
+                            <td><input type="time" value="{{ shift.startTime }}" id="shift-start-{{ shift.id }}"></td>
+                            <td><input type="time" value="{{ shift.endTime }}" id="shift-end-{{ shift.id }}"></td>
+                            <td><select id="shift-type-{{ shift.id }}">
+                                {% for type in ShiftType %}
+                                <option value="{{ type | int }}"
+                                    {% if type == shift.shiftType %}selected{% endif %}
+                                >{{ type.name }}</option>
+                                {% endfor %}
+                            </select></td>
+                            <td><select id="shift-day-type-{{ shift.id }}">
+                                {% for dayType in ShiftDayType %}
+                                <option value="{{ dayType }}"
+                                    {% if dayType == shift.dayType %}selected{% endif %}
+                                >{{ dayType.name }}</option>
+                                {% endfor %}
+                            </select></td>
+                            <td><button onclick="saveShift({{ shift.id }})" class="btn btn-small">Save</button></td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -53,7 +91,8 @@
                     <thead>
                         <tr>
                             <th>Name</th>
-                            <th>Hours/Week</th>
+                            <th>Hours</th>
+                            <th>Per</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
@@ -61,10 +100,12 @@
                         {% for category in categories %}
                         <tr>
                             <td><input type="text" value="{{ category.name }}" id="category-name-{{ category.id }}"></td>
-                            <td><input type="number" value="{{ category.hours_per_week }}" step="0.5" id="category-hours-{{ category.id }}"></td>
-                            <td>
-                                <button onclick="saveCategory({{ category.id }})" class="btn btn-small">Save</button>
-                            </td>
+                            <td><input type="number" value="{{ category.hours }}" step="1" id="category-hours-{{ category.id }}"></td>
+                            <td><select id="category-perWeek-{{ category.id }}">
+                                <option value="true"{% if category.perWeek %}selected{% endif %}>week</option>
+                                <option value="false"{% if not category.perWeek %}selected{% endif %}>month</option>
+                            </select></td>
+                            <td><button onclick="saveCategory({{ category.id }})" class="btn btn-small">Save</button></td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -75,34 +116,40 @@
 
         <section class="settings-section">
             <h2>Staffing Requirements</h2>
-            <p>Number of workers needed per hour</p>
-            <div class="staffing-grid" id="staffingGrid">
-                <!-- Populated by JavaScript -->
+            <p>Number of workers needed per day</p>
+            <div class="table-container">
+                <table class="settings-table">
+                    <thead>
+                        <tr>
+                            {% for entry in staffing %}
+                            <td>{{ entry["shiftTypeStr"] }}</td>
+                            {% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            {% for entry in staffing %}
+                            <td><input type='number' min='0'
+                                    onchange='saveStaffing({{ entry["id"] }}, {{ entry["shiftType"] }})'
+                                    id='staffing-workers-needed-{{ entry["id"] }}'
+                                    value='{{ entry["workersNeeded"] }}' /></td>
+                            {% endfor %}
+                        </tr>
+                    </tbody>
+                </table>
             </div>
+            {% set existingShiftTypes = staffing | selectattr('shiftType', 'defined')
+                                                 | map(attribute='shiftType')
+                                                 | list %}
+
+            {%- for shiftType in ShiftType -%}
+                {% if shiftType not in existingShiftTypes and shiftType | int != 0 %}
+            <button onclick="addStaffing()" class="btn">Add staffing requirement</button>
+                    {% break %}
+                {% endif %}
+            {% endfor -%}
         </section>
 
-        <section class="settings-section">
-            <h2>Working Hours</h2>
-            <div class="form-row">
-                <div class="form-group">
-                    <label>Weekday Start</label>
-                    <input type="time" id="weekday-start" value="{{ working_hours.weekday.start if working_hours and working_hours.weekday else '06:00' }}">
-                </div>
-                <div class="form-group">
-                    <label>Weekday End</label>
-                    <input type="time" id="weekday-end" value="{{ working_hours.weekday.end if working_hours and working_hours.weekday else '22:00' }}">
-                </div>
-                <div class="form-group">
-                    <label>Weekend Start</label>
-                    <input type="time" id="weekend-start" value="{{ working_hours.weekend.start if working_hours and working_hours.weekend else '08:00' }}">
-                </div>
-                <div class="form-group">
-                    <label>Weekend End</label>
-                    <input type="time" id="weekend-end" value="{{ working_hours.weekend.end if working_hours and working_hours.weekend else '20:00' }}">
-                </div>
-            </div>
-            <button onclick="saveWorkingHours()" class="btn">Save Working Hours</button>
-        </section>
     </main>
 
     <script>
@@ -110,142 +157,145 @@
             const name = document.getElementById(`shift-name-${id}`).value;
             const start = document.getElementById(`shift-start-${id}`).value;
             const end = document.getElementById(`shift-end-${id}`).value;
+            const shiftType = document.getElementById(`shift-type-${id}`).value;
+            const shiftDayType = document.getElementById(`shift-day-type-${id}`).value;
 
-            await fetch(`/api/shifts/${id}`, {
+            const response = await fetch(`/api/shifts/${id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, start_time: start, end_time: end })
+                body: JSON.stringify({ name, startTime: start, endTime: end,
+                    shiftType: parseInt(shiftType, 0), shiftDayType: parseInt(shiftDayType, 0) })
             });
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
 
-            alert('Shift saved');
+            const result = await response.json();
+            //TODO: add a hover over flash message style to output success
+            alert(result.success);
         }
 
+        //TODO: change to on-page prompt instead of a JS-prompt
         async function addShift() {
             const name = prompt('Shift name:');
             const start = prompt('Start time (HH:MM):');
             const end = prompt('End time (HH:MM):');
+            const shiftType = parseInt(prompt('ShiftType'), 0);
+            const shiftDayType = parseInt(prompt('ShiftDayType'), 0);
 
-            await fetch('/api/shifts', {
+            const response = await fetch('/api/shifts', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, start_time: start, end_time: end })
+                body: JSON.stringify({ name, startTime: start, endTime: end,
+                                    shiftType: shiftType, shiftDayType: shiftDayType
+                 })
             });
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
 
-            window.location.reload();
+            const result = await response.json();
+            //TODO: add a hover over flash message style to output fails
+            if (result.id > 0)
+            {
+                window.location.reload();
+            }
         }
 
         async function saveCategory(id) {
             const name = document.getElementById(`category-name-${id}`).value;
             const hours = document.getElementById(`category-hours-${id}`).value;
+            const perWeek = document.getElementById(`category-perWeek-${id}`).value;
 
-            await fetch(`/api/categories/${id}`, {
+            const response = await fetch(`/api/categories/${id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, hours_per_week: parseFloat(hours) })
+                body: JSON.stringify({ name, hours: parseInt(hours), perWeek: perWeek === 'true' })
             });
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
 
-            alert('Category saved');
+            const result = await response.json();
+            //TODO: add a hover over flash message style to output success
+            alert(result.success);
         }
 
+        //TODO: change to on-page prompt instead of a JS-prompt
         async function addCategory() {
             const name = prompt('Category name:');
-            const hours = prompt('Hours per week:');
+            const hours = parseInt(prompt('Hours:'), 0);
+            //TODO: change this to a dialog with a selection of options
+            const perWeek = parseInt(prompt('1. Per Week\n2. Per Month'), 2) === 1;
 
-            await fetch('/api/categories', {
+            const response = await fetch('/api/categories', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, hours_per_week: parseFloat(hours) })
+                body: JSON.stringify({ name, hours: hours, perWeek: perWeek })
             });
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
 
-            window.location.reload();
-        }
-
-        async function saveWorkingHours() {
-            const weekdayStart = document.getElementById('weekday-start').value;
-            const weekdayEnd = document.getElementById('weekday-end').value;
-            const weekendStart = document.getElementById('weekend-start').value;
-            const weekendEnd = document.getElementById('weekend-end').value;
-
-            await fetch('/api/working-hours', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    day_type: 'weekday',
-                    start_time: weekdayStart,
-                    end_time: weekdayEnd
-                })
-            });
-
-            await fetch('/api/working-hours', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    day_type: 'weekend',
-                    start_time: weekendStart,
-                    end_time: weekendEnd
-                })
-            });
-
-            alert('Working hours saved');
-        }
-
-        // Initialize staffing grid
-        async function loadStaffing() {
-            const response = await fetch('/api/staffing');
-            const requirements = await response.json();
-
-            const grid = document.getElementById('staffingGrid');
-            grid.innerHTML = '';
-
-            for (let hour = 0; hour < 24; hour++) {
-                const row = document.createElement('div');
-                row.className = 'staffing-row';
-
-                const label = document.createElement('span');
-                label.textContent = `${hour}:00`;
-                row.appendChild(label);
-
-                let weekdayReq = 0;
-                let weekendReq = 0;
-
-                for (const req of requirements) {
-                    if (req.hour === hour) {
-                        if (req.day_type === 'weekday') weekdayReq = req.workers_needed;
-                        if (req.day_type === 'weekend') weekendReq = req.workers_needed;
-                    }
-                }
-
-                const weekdayInput = document.createElement('input');
-                weekdayInput.type = 'number';
-                weekdayInput.value = weekdayReq;
-                weekdayInput.min = 0;
-                weekdayInput.onchange = () => setStaffing(hour, 'weekday', parseInt(weekdayInput.value));
-                row.appendChild(weekdayInput);
-
-                const weekendInput = document.createElement('input');
-                weekendInput.type = 'number';
-                weekendInput.value = weekendReq;
-                weekendInput.min = 0;
-                weekendInput.onchange = () => setStaffing(hour, 'weekend', parseInt(weekendInput.value));
-                row.appendChild(weekendInput);
-
-                grid.appendChild(row);
+            const result = await response.json();
+            //TODO: add a hover over flash message style to output fails
+            if (result.id > 0)
+            {
+                window.location.reload();
             }
         }
 
-        async function setStaffing(hour, dayType, count) {
-            await fetch('/api/staffing', {
+        async function saveStaffing(id, shiftType) {
+            const workersCount = document.getElementById(`staffing-workers-needed-${id}`).value;
+            const response = await fetch('/api/staffing', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    day_type: dayType,
-                    hour: hour,
-                    workers_needed: count
+                    shiftType: shiftType,
+                    workersNeeded: parseInt(workersCount)
                 })
             });
+
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            //TODO: add a hover over flash message style to output success
+            alert(result.success);
         }
 
-        window.onload = loadStaffing;
+        //TODO: change to on-page prompt instead of a JS-prompt
+        async function addStaffing() {
+            const shiftType = parseInt(prompt('Shift:\n'
+            {%- for shiftType in ShiftType -%}
+                {% if shiftType not in existingShiftTypes and shiftType | int != 0 %}
+                +'{{ shiftType | int }}: {{ shiftType.__str__() }}\n'
+                {% endif %}
+            {% endfor -%}
+            ));
+            const workersCount = parseInt(prompt('Workers needed:'), 0);
+
+            const response = await fetch('/api/staffing', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    shiftType: shiftType,
+                    workersNeeded: workersCount
+                })
+            });
+
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            //TODO: add a hover over flash message style to output fails
+            if (result.success == true)
+            {
+                window.location.reload();
+            }
+        }
     </script>
 </body>
 </html>

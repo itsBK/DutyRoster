@@ -3,7 +3,7 @@ from enum import IntEnum
 import sqlite3
 from datetime import date
 from calendar import monthrange
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Optional
 
 
 class DayType(IntEnum):
@@ -12,6 +12,19 @@ class DayType(IntEnum):
     SICK = 2
     VACATION = 3
     SPECIAL_VACATION = 4
+
+    def __str__(self) -> str:
+        match self:
+            case DayType.WORKING:
+                return 'working'
+            case DayType.VACATION:
+                return 'vacation'
+            case DayType.SPECIAL_VACATION:
+                return 'special vacation'
+            case DayType.OFF:
+                return 'X'
+            case DayType.SICK:
+                return 'sick'
 
 
 class Database:
@@ -52,6 +65,19 @@ class Database:
             MIDDLE = 2
             LATE = 3
             SPECIAL = 4
+
+            def __str__(self) -> str:
+                match self:
+                    case self.UNDEFINED:
+                        return 'undefined'
+                    case self.EARLY:
+                        return 'early'
+                    case self.MIDDLE:
+                        return 'middle'
+                    case self.LATE:
+                        return 'late'
+                    case self.SPECIAL:
+                        return 'special'
 
         class ShiftDayType(IntEnum):
             UNDEFINED = 0
@@ -198,7 +224,7 @@ class Database:
                 LEFT JOIN shifts sh ON scd.shiftId = sh.id
                 LEFT JOIN workerCategories wCtg ON w.workerCategoryId = wCtg.id
                 WHERE scd.date >= ? AND scd.date <= ?
-                ORDER BY scd.date, workerGroupId, workerName
+                ORDER BY scd.date, w.workerCategoryId, workerName
             ''', (startDate.isoformat(), endDate.isoformat()))
         
             self._data: Dict[int, Dict[str, Database.Schedule.Entry]] = {}
@@ -228,14 +254,13 @@ class Database:
                 )
             ''')
 
+            #TODO: maybe move this into a seperate class
             # Staffing requirements table
             cursor.execute('''
                 CREATE TABLE IF NOT EXISTS staffingRequirements (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    shiftType INTEGER DEFAULT 0,        -- 0:undefined, 1:early, 2:middle, 3:late, 4:special
-                    workersNeeded INTEGER NOT NULL,
-
-                    UNIQUE(shiftType, workersNeeded)
+                    shiftType INTEGER UNIQUE DEFAULT 0,        -- 0:undefined, 1:early, 2:middle, 3:late, 4:special
+                    workersNeeded INTEGER NOT NULL
                 )
             ''')
 
@@ -362,7 +387,7 @@ class Database:
     # Category operations
     def getCategories(self) -> List[WorkerCategory]:
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM workerCategories ORDER BY name")
+        cursor.execute("SELECT * FROM workerCategories ORDER BY name, hours")
         return [Database.WorkerCategory(dict(row)) for row in cursor.fetchall()]
 
     def createCategory(self, name: str, hours: int, perWeek: bool) -> Optional[int]:
@@ -387,9 +412,10 @@ class Database:
 
     # Shift operations
     def getShifts(self) -> List[Shift]:
+        """ordered by shiftType, startTime"""
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM shifts ORDER BY startTime")
-        return [Database.Shift(dict(row)) for row in cursor.fetchall()]
+        result = cursor.execute("SELECT * FROM shifts ORDER BY shiftType, startTime")
+        return [Database.Shift(dict(row)) for row in result.fetchall()]
 
     def createShift(self, name: str, startTime: str, endTime: str, shiftType: Shift.ShiftType, dayType: Shift.ShiftDayType) -> Optional[int]:
         cursor = self.conn.cursor()
@@ -434,8 +460,13 @@ class Database:
     # Staffing requirements
     def getStaffingRequirements(self) -> List[Dict]:
         cursor = self.conn.cursor()
-        result = cursor.execute("SELECT * FROM staffingRequirements ORDER BY shiftType, workersNeeded")
-        return [dict(row) for row in cursor.fetchall()]
+        result = cursor.execute("SELECT * FROM staffingRequirements ORDER BY shiftType")
+
+        def addShiftName(row: Dict) -> Dict:
+            row['shiftTypeStr'] = str(Database.Shift.ShiftType(row['shiftType']))
+            return row
+
+        return [addShiftName(dict(row)) for row in result.fetchall()]
 
     def setStaffingRequirement(self, shiftType: Shift.ShiftType, workersNeeded: int) -> bool:
         cursor = self.conn.cursor()

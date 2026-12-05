@@ -1,7 +1,7 @@
-#!/usr/bin/python3
 """Duty Roster Planning Application."""
 import json
 import os
+from collections import Counter
 from datetime import date
 from functools import wraps
 from typing import List
@@ -83,20 +83,13 @@ def get_cell(worker: Database.Worker, year, month, day, schedule: Database.Sched
     date_str = date(year, month, day).isoformat()
     return worker_schedule.get(date_str)
 
-#TODO: check this function
 def get_cell_status(worker: Database.Worker, year, month, day, schedule):
     """Get status class for a schedule cell."""
     cell = get_cell(worker, year, month, day, schedule)
-    if cell:
-        return cell.type
-
-    # Check vacation
-    if scheduler.is_vacation_day(worker, date(year, month, day)):
-        return 'vacation'
-
-    return ''
+    return str(cell.type) if cell else ''
 
 
+app.jinja_env.add_extension("jinja2.ext.loopcontrols")
 # Register helper functions with Jinja2
 app.jinja_env.globals['get_weekday'] = get_weekday
 app.jinja_env.globals['get_cell'] = get_cell
@@ -188,12 +181,12 @@ def roster():
 @login_required
 def workers():
     """Worker management page."""
-    workers_list = db.get_workers()
-    shifts = db.get_shifts()
-    categories = db.get_categories()
+    workers = db.getWorkers()
+    shifts = db.getShifts()
+    categories = db.getCategories()
 
     return render_template('workers.html',
-                           workers=workers_list,
+                           workers=workers,
                            shifts=shifts,
                            categories=categories)
 
@@ -202,16 +195,28 @@ def workers():
 @login_required
 def settings():
     """Settings page for shifts, categories, and staffing requirements."""
-    shifts = db.get_shifts()
-    categories = db.get_categories()
-    staffing = db.get_staffing_requirements()
-    working_hours = db.get_working_hours()
+    shifts = db.getShifts()
+    categories = db.getCategories()
+    staffing = db.getStaffingRequirements()
+    shiftTypeCounts = Counter(shift.shiftType for shift in shifts)
 
+    # Ensure every enum member exists, including types with zero shifts
+    shiftTypeCounts = {
+        shiftType: shiftTypeCounts.get(shiftType, 0)
+        for shiftType in Database.Shift.ShiftType
+    }
+    print(shiftTypeCounts)
+
+    #TODO: find a less messy grouping of data
     return render_template('settings.html',
                            shifts=shifts,
+                           ShiftType=Database.Shift.ShiftType,
+                           shiftTypeCounts=shiftTypeCounts,
+                           ShiftDayType=Database.Shift.ShiftDayType,
+
                            categories=categories,
-                           staffing=staffing,
-                           working_hours=working_hours)
+
+                           staffing=staffing)
 
 #TODO: complete language change in all templates
 @app.route('/set-language/<language>')
@@ -227,7 +232,7 @@ def set_language(language: str):
 @login_required
 def get_workers_api():
     workers = db.getWorkers()
-    return jsonify(workers)
+    return jsonify([{'id': w.id, 'name': w.name, 'employeeNumber': w.employeeNumber, 'workerCategoryId': w.workerCategoryId} for w in workers])
 
 
 @app.route('/api/workers', methods=['POST'])
@@ -295,38 +300,50 @@ def calculate_schedule_api():
 @app.route('/api/shifts', methods=['GET'])
 @login_required
 def get_shifts_api():
-    shifts = db.get_shifts()
-    return jsonify(shifts)
+    shifts = db.getShifts()
+    return jsonify([{'id': s.id,
+                     'name': s.name,
+                     'startTime': s.startTime,
+                     'endTime': s.endTime,
+                     'shiftType': s.shiftType,
+                     'shiftTypeDay': s.dayType} for s in shifts])
 
 
 @app.route('/api/shifts', methods=['POST'])
 @login_required
 def create_shift_api():
     data = request.json
-    shift_id = db.create_shift(data['name'], data['start_time'], data['end_time'])
-    return jsonify({'id': shift_id}), 201
+    shiftId = db.createShift(data['name'],
+                             data['startTime'],
+                             data['endTime'],
+                             #TODO: make sure they are received as int
+                             Database.Shift.ShiftType(data['shiftType']),
+                             Database.Shift.ShiftDayType(data['shiftDayType']))
+    return jsonify({'id': shiftId}), 201
 
 
 @app.route('/api/shifts/<int:shift_id>', methods=['PUT'])
 @login_required
 def update_shift_api(shift_id):
     data = request.json
-    db.update_shift(shift_id, data['name'], data['start_time'], data['end_time'])
-    return jsonify({'success': True})
+    result = db.updateShift(shift_id, data['name'], data['startTime'], data['endTime'],
+                   Database.Shift.ShiftType(data['shiftType']),
+                   Database.Shift.ShiftDayType(data['shiftDayType']))
+    return jsonify({'success': result})
 
 
 @app.route('/api/categories', methods=['GET'])
 @login_required
 def get_categories_api():
-    categories = db.get_categories()
-    return jsonify(categories)
+    categories = db.getCategories()
+    return jsonify([{'id': c.id, 'name': c.name, 'hours': c.hours, 'perWeek': c.perWeek} for c in categories])
 
 
 @app.route('/api/categories', methods=['POST'])
 @login_required
 def create_category_api():
     data = request.json
-    category_id = db.create_category(data['name'], data.get('hours_per_week', 40))
+    category_id = db.createCategory(data['name'], data['hours'], True)
     return jsonify({'id': category_id}), 201
 
 
@@ -334,14 +351,14 @@ def create_category_api():
 @login_required
 def update_category_api(category_id):
     data = request.json
-    db.update_category(category_id, data['name'], data['hours_per_week'])
-    return jsonify({'success': True})
+    result = db.updateCategory(category_id, data['name'], data['hours'], data['perWeek'])
+    return jsonify({'success': result, 'perWeek': data['perWeek'], 'type': str(type(data['perWeek']))})
 
 
 @app.route('/api/staffing', methods=['GET'])
 @login_required
 def get_staffing_api():
-    requirements = db.get_staffing_requirements()
+    requirements = db.getStaffingRequirements()
     return jsonify(requirements)
 
 
@@ -349,16 +366,11 @@ def get_staffing_api():
 @login_required
 def set_staffing_api():
     data = request.json
-    db.set_staffing_requirement(data['day_type'], data['hour'], data['workers_needed'])
-    return jsonify({'success': True})
+    result = db.setStaffingRequirement(Database.Shift.ShiftType(data['shiftType']), data['workersNeeded'])
+    return jsonify({'success': result})
 
 
-@app.route('/api/working-hours', methods=['POST'])
-@login_required
-def set_working_hours_api():
-    data = request.json
-    db.set_working_hours(data['day_type'], data['start_time'], data['end_time'])
-    return jsonify({'success': True})
+
 
 
 
@@ -383,3 +395,7 @@ def create_app():
         port=config["server"]["port"],
         debug=False
     )
+
+
+if __name__ == "__main__":
+    create_app()

@@ -24,116 +24,131 @@
                     <thead>
                         <tr>
                             <th>Name</th>
-                            <th>Shift Preference</th>
-                            <th>Work Days/Month</th>
+                            <th>Employee Number</th>
                             <th>Category</th>
-                            <th>Vacation</th>
+                            <th>Shifts</th>
+                            <th>Upcoming Vacation</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for worker in workers %}
-                        <tr data-id="{{ worker.id }}">
-                            <td><input type="text" value="{{ worker.name }}" class="field-name"></td>
+                        <tr id="worker-row-{{ worker.id }}">
+                            <td><input type="text" value="{{ worker.name }}" id="worker-name-{{ worker.id }}"></td>
+                            <td><input type="number" value="{{ worker.employeeNumber }}" id="worker-employee-number-{{ worker.id }}"></td>
                             <td>
-                                <select class="field-shift">
-                                    <option value="">None</option>
-                                    {% for shift in shifts %}
-                                    <option value="{{ shift.name }}" {% if worker.shift_preference == shift.name %}selected{% endif %}>{{ shift.name }}</option>
-                                    {% endfor %}
-                                </select>
-                            </td>
-                            <td><input type="number" value="{{ worker.work_days_per_month }}" class="field-days" min="0" max="31"></td>
-                            <td>
-                                <select class="field-category">
-                                    <option value="">None</option>
+                                <select id="worker-category-{{ worker.id }}">
                                     {% for cat in categories %}
-                                    <option value="{{ cat.id }}" {% if worker.category_id == cat.id %}selected{% endif %}>{{ cat.name }} ({{ cat.hours_per_week }}h)</option>
+                                    <option value="{{ cat.id }}" {% if worker.workerCategoryId == cat.id %}selected{% endif %}>{{ cat.name }} ({{ cat.hours }}h)</option>
                                     {% endfor %}
                                 </select>
                             </td>
-                            <td>
-                                <input type="checkbox" class="field-vacation" {% if worker.on_vacation %}checked{% endif %}>
+                            <td id="worker-shifts-{{ worker.id }}">
+                                {% for workerShift in get_worker_shifts(worker) %}
+                                <span {% if workerShift.force and workerShift.preferred -%}
+                                    class="shift-forced shift-preferred"
+                                    {%- elif workerShift.force -%}
+                                    class="shift-forced"
+                                    {%- elif workerShift.preferred -%}
+                                    class="shift-preferred"
+                                    {%- endif -%}
+                                >{{ workerShift.shift.name }}</span>
+                                {% endfor %}
                             </td>
                             <td>
-                                <button onclick="saveWorker(this)" class="btn btn-small">Save</button>
-                                <button onclick="deleteWorker({{ worker.id }}, this)" class="btn btn-small btn-danger">Delete</button>
+                                #TODO
+                                TBD
+                            </td>
+                            <td>
+                                <button onclick="" class="btn btn-small">Add Shift (#TODO)</button>
+                                <button onclick="saveWorker({{ worker.id }})" class="btn btn-small">Save</button>
+                                <button onclick="deleteWorker({{ worker.id }})" class="btn btn-small btn-danger">Delete</button>
                             </td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-            <button onclick="addWorkerRow()" class="btn btn-primary">Add Worker</button>
+            <button onclick="addWorker()" class="btn btn-primary">Add Worker</button>
         </section>
     </main>
 
     <script>
-        async function saveWorker(btn) {
-            const row = btn.closest('tr');
-            const id = row.dataset.id;
-            const name = row.querySelector('.field-name').value;
-            const shift = row.querySelector('.field-shift').value;
-            const days = row.querySelector('.field-days').value;
-            const category = row.querySelector('.field-category').value;
-            const vacation = row.querySelector('.field-vacation').checked;
+        async function saveWorker(id) {
+            const name = document.getElementById(`worker-name-${id}`).value;
+            const employeeNumber = document.getElementById(`worker-employee-number-${id}`).value;
+            const categoryId = document.getElementById(`worker-category-${id}`).value;
+            //TODO: make sure this workerShiftsList works correctly
+            const workerShiftsList = document.getElementById(`worker-shifts-${id}`).innerHTML;
 
-            if (id) {
-                // Update existing
-                await fetch(`/api/workers/${id}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        name: name,
-                        shift_preference: shift,
-                        work_days_per_month: parseInt(days),
-                        category_id: category ? parseInt(category) : null,
-                        on_vacation: vacation ? 1 : 0
-                    })
-                });
-            } else {
-                // Create new
-                const response = await fetch('/api/workers', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        name: name,
-                        shift_preference: shift,
-                        work_days_per_month: parseInt(days),
-                        category_id: category ? parseInt(category) : null
-                    })
-                });
-                const data = await response.json();
-                row.dataset.id = data.id;
+            const response = await fetch(`/api/workers/${id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: name,
+                    employeeNumber: parseInt(employeeNumber, 0),
+                    workerCategoryId: parseInt(categoryId)
+                })
+            });
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
             }
 
-            alert('Worker saved');
+            const result = await response.json();
+            //TODO: add a hover over flash message style to output success
+            alert(result.success);
         }
 
-        async function deleteWorker(id, btn) {
-            if (!confirm('Delete worker?')) return;
+        async function deleteWorker(id) {
+            //TODO: change to on-page prompt instead of a JS-prompt
+            const name = document.getElementById(`worker-name-${id}`).value;
+            if (!confirm(`Delete worker (${name})?`)) return;
 
-            const row = btn.closest('tr');
-            row.style.opacity = '0.5';
+            const response = await fetch(`/api/workers/${id}`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
 
-            // No delete API endpoint yet, just visually hide
-            row.style.display = 'none';
+            const result = await response.json();
+            //TODO: add a hover over flash message style to output success
+            if (result.success)
+            {
+                window.location.reload();
+            }
         }
 
-        function addWorkerRow() {
-            const tbody = document.querySelector('#workersTable tbody');
-            const row = document.createElement('tr');
-            row.innerHTML = `
-                <td><input type="text" class="field-name" placeholder="Worker name"></td>
-                <td><select class="field-shift"><option value="">None</option></select></td>
-                <td><input type="number" value="20" class="field-days" min="0" max="31"></td>
-                <td><select class="field-category"><option value="">None</option></select></td>
-                <td><input type="checkbox" class="field-vacation"></td>
-                <td>
-                    <button onclick="saveWorker(this)" class="btn btn-small">Save</button>
-                </td>
-            `;
-            tbody.appendChild(row);
+        //TODO: change to on-page prompt instead of a JS-prompt
+        async function addWorker() {
+            const name = prompt('Worker name:');
+            const employeeNumber = parseInt(prompt('Employee Number:'), 0);
+            const categoryId = parseInt(prompt('Category:\n'
+            {%- for category in categories -%}
+                +'{{ category.id }}: {{ category.name }} ({{ category.hours }}h)\n'
+            {% endfor -%}
+            ), 0);
+
+            const response = await fetch('/api/workers', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: name,
+                    categoryId: categoryId,
+                    employeeNumber: employeeNumber
+                 })
+            });
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            //TODO: add a hover over flash message style to output fails
+            if (result.id > 0)
+            {
+                window.location.reload();
+            }
         }
     </script>
 </body>

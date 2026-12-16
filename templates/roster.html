@@ -71,8 +71,8 @@
                             onclick="editCell(this)"
                             oncontextmenu="event.preventDefault(); openVacationModal({{ worker.id }}, false)">
                             {% set cell = get_cell(worker, year, month, day, schedule) %}
-                            {% if cell and cell.shift_name %}
-                            <span class="shift-label">{{ cell.shift_name }}</span>
+                            {% if cell and cell.shiftName %}
+                            <span class="shift-label">{{ cell.shiftName }}</span>
                             {% endif %}
                         </td>
                         {% endfor %}
@@ -129,7 +129,7 @@
         // Shift data from server
         const shifts = [
             {% for shift in shifts %}
-            { id: {{ shift.id }}, name: '{{ shift.name }}', start: '{{ shift.start_time }}', end: '{{ shift.end_time }}' },
+            { id: {{ shift.id }}, name: '{{ shift.name }}', start: '{{ shift.startTime }}', end: '{{ shift.endTime }}' },
             {% endfor %}
         ];
 

@@ -88,12 +88,16 @@ def get_cell_status(worker: Database.Worker, year, month, day, schedule):
     cell = get_cell(worker, year, month, day, schedule)
     return str(cell.type) if cell else ''
 
+def get_worker_shifts(worker: Database.Worker):
+    return worker.getShifts(db.conn.cursor())
+
 
 app.jinja_env.add_extension("jinja2.ext.loopcontrols")
 # Register helper functions with Jinja2
 app.jinja_env.globals['get_weekday'] = get_weekday
 app.jinja_env.globals['get_cell'] = get_cell
 app.jinja_env.globals['get_cell_status'] = get_cell_status
+app.jinja_env.globals['get_worker_shifts'] = get_worker_shifts
 
 
 # Authentication helpers
@@ -147,6 +151,7 @@ def logout():
     session.clear()
     return redirect(url_for('login'))
 
+#TODO: check if schedule shows missing staffingRequirement when a worker is deleted
 #TODO: need rework
 @app.route('/')
 @login_required
@@ -240,19 +245,27 @@ def get_workers_api():
 def create_worker_api():
     data = request.json
     worker_id = db.createWorker(
-        employeeNumber=data.get('employeeNumber'),
+        #TODO: make sure they are received as int
+        employeeNumber=data.get('employeeNumber', 0),
         name=data['name'],
-        workerCategoryId=data.get('categoryId')
+        workerCategoryId=data['categoryId']
     )
-    return jsonify({'id': worker_id}), 201
+    return jsonify({'id': worker_id if worker_id else -1}), 201
 
 
 @app.route('/api/workers/<int:worker_id>', methods=['PUT'])
 @login_required
 def update_worker_api(worker_id):
     data = request.json
-    db.updateWorker(worker_id, **data)
-    return jsonify({'success': True})
+    result = db.updateWorker(worker_id, **data)
+    return jsonify({'success': result})
+
+
+@app.route('/api/workers/<int:worker_id>', methods=['DELETE'])
+@login_required
+def delete_worker_api(worker_id):
+    result = db.deleteWorker(worker_id)
+    return jsonify({'success': result})
 
 
 @app.route('/api/workers/<int:worker_id>/vacation', methods=['POST'])
@@ -327,6 +340,7 @@ def create_shift_api():
 def update_shift_api(shift_id):
     data = request.json
     result = db.updateShift(shift_id, data['name'], data['startTime'], data['endTime'],
+                   #TODO: make sure they are received as int
                    Database.Shift.ShiftType(data['shiftType']),
                    Database.Shift.ShiftDayType(data['shiftDayType']))
     return jsonify({'success': result})
@@ -344,7 +358,7 @@ def get_categories_api():
 def create_category_api():
     data = request.json
     category_id = db.createCategory(data['name'], data['hours'], True)
-    return jsonify({'id': category_id}), 201
+    return jsonify({'id': category_id if category_id else -1}), 201
 
 
 @app.route('/api/categories/<int:category_id>', methods=['PUT'])

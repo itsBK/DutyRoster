@@ -166,25 +166,15 @@ class Database:
             if self.workerShifts:
                 return self.workerShifts
             
-            result = cursor.execute("""
-                    SELECT * FROM workerShifts ws
+            result = cursor.execute('''
+                    SELECT ws.* FROM workerShifts ws
                     LEFT JOIN shifts s
                     ON ws.shiftId = s.id
-                    ORDER BY s.startTime
-                    WHERE ws.workerId = ?""", (self.id,)).fetchall()
+                    WHERE ws.workerId = ?
+                    ORDER BY s.startTime''', (self.id,)).fetchall()
             self.workerShifts = [Database.WorkerShift(row) for row in result]
             return self.workerShifts
 
-
-        def getPreferredShiftId(self, cursor: sqlite3.Cursor) -> Optional[Database.WorkerShift]:
-            if not self.workerShifts:
-                self.getShifts(cursor)
-
-            for ws in self.workerShifts:
-                if ws.preferred:
-                    return ws
-
-            return None
 
         @staticmethod
         def initTable(cursor: sqlite3.Cursor):
@@ -346,12 +336,7 @@ class Database:
     # Worker operations
     def getWorkers(self) -> List[Worker]:
         cursor = self.conn.cursor()
-        cursor.execute('''
-            SELECT w.*, c.name as categoryName, c.hours, c.perWeek
-            FROM workers w
-            LEFT JOIN workerCategories c ON w.workerCategoryId = c.id
-            ORDER BY w.name
-        ''')
+        cursor.execute('SELECT * FROM workers ORDER BY name')
         return [Database.Worker(dict(row)) for row in cursor.fetchall()]
 
     def getWorker(self, workerId: int) -> Optional[Worker]:
@@ -369,7 +354,7 @@ class Database:
         self.conn.commit()
         return row["id"] if row else None
 
-    def updateWorker(self, workerId: int, **kwargs):
+    def updateWorker(self, workerId: int, **kwargs) -> bool:
         '''WARNING: needs checking'''
         fields = []
         values = []
@@ -378,11 +363,21 @@ class Database:
                 fields.append(f"{key} = ?")
                 values.append(value)
         if not fields:
-            return
+            return False
         values.append(workerId)
         cursor = self.conn.cursor()
         cursor.execute(f"UPDATE workers SET {', '.join(fields)} WHERE id = ?", values)
         self.conn.commit()
+        return True
+
+    def deleteWorker(self, workerId: int) -> bool:
+        cursor = self.conn.cursor()
+        cursor.execute(f"DELETE FROM userWorkerLink WHERE workerId = ?", (workerId,))
+        cursor.execute(f"DELETE FROM workerShifts WHERE workerId = ?", (workerId,))
+        cursor.execute(f"DELETE FROM schedule WHERE workerId = ?", (workerId,))
+        result = cursor.execute(f"DELETE FROM workers WHERE id = ?", (workerId,))
+        self.conn.commit()
+        return result.rowcount > 0
 
     # Category operations
     def getCategories(self) -> List[WorkerCategory]:

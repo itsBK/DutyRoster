@@ -75,13 +75,34 @@
                                 >{{ dayType.name }}</option>
                                 {% endfor %}
                             </select></td>
-                            <td><button onclick="saveShift({{ shift.id }})" class="btn btn-small btn-save">Save</button></td>
+                            <td>
+                                <button onclick="saveShift({{ shift.id }})" class="btn btn-small btn-save">Save</button>
+                                <button onclick="deleteShift({{ shift.id }})" class="btn btn-small btn-danger">Delete</button>
+                            </td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-            <button onclick="addShift()" class="btn btn-add">Add Shift</button>
+            <div class="add-dropdown-wrap">
+                <button onclick="toggleAddDropdown('add-shift')" class="btn btn-add">Add Shift</button>
+                <div class="add-dropdown" id="add-shift" hidden>
+                    <label>Name<input type="text" id="add-shift-name"></label>
+                    <label>Start Time<input type="time" id="add-shift-start"></label>
+                    <label>End Time<input type="time" id="add-shift-end"></label>
+                    <label>Shift Type<select id="add-shift-type">
+                        {% for type in ShiftType %}
+                        <option value="{{ type | int }}">{{ type.name }}</option>
+                        {% endfor %}
+                    </select></label>
+                    <label>Day Type<select id="add-shift-day-type">
+                        {% for dayType in ShiftDayType %}
+                        <option value="{{ dayType }}">{{ dayType.name }}</option>
+                        {% endfor %}
+                    </select></label>
+                    <button onclick="addShift()" class="btn btn-save">Save</button>
+                </div>
+            </div>
         </section>
 
         <section class="settings-section">
@@ -105,13 +126,27 @@
                                 <option value="true"{% if category.perWeek %}selected{% endif %}>week</option>
                                 <option value="false"{% if not category.perWeek %}selected{% endif %}>month</option>
                             </select></td>
-                            <td><button onclick="saveCategory({{ category.id }})" class="btn btn-small btn-save">Save</button></td>
+                            <td>
+                                <button onclick="saveCategory({{ category.id }})" class="btn btn-small btn-save">Save</button>
+                                <button onclick="deleteCategory({{ category.id }})" class="btn btn-small btn-danger">Delete</button>
+                            </td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-            <button onclick="addCategory()" class="btn btn-add">Add Category</button>
+            <div class="add-dropdown-wrap">
+                <button onclick="toggleAddDropdown('add-category')" class="btn btn-add">Add Category</button>
+                <div class="add-dropdown" id="add-category" hidden>
+                    <label>Name<input type="text" id="add-category-name"></label>
+                    <label>Hours<input type="number" id="add-category-hours" step="1"></label>
+                    <label>Per<select id="add-category-perWeek">
+                        <option value="true">week</option>
+                        <option value="false">month</option>
+                    </select></label>
+                    <button onclick="addCategory()" class="btn btn-save">Save</button>
+                </div>
+            </div>
         </section>
 
         <section class="settings-section">
@@ -144,7 +179,20 @@
 
             {%- for shiftType in ShiftType -%}
                 {% if shiftType not in existingShiftTypes and shiftType | int != 0 %}
-            <button onclick="addStaffing()" class="btn btn-add">Add staffing requirement</button>
+            <div class="add-dropdown-wrap">
+                <button onclick="toggleAddDropdown('add-staffing')" class="btn btn-add">Add staffing requirement</button>
+                <div class="add-dropdown" id="add-staffing" hidden>
+                    <label>Shift<select id="add-staffing-shift-type">
+                        {% for newShiftType in ShiftType %}
+                            {% if newShiftType not in existingShiftTypes and newShiftType | int != 0 %}
+                        <option value="{{ newShiftType | int }}">{{ newShiftType.name }}</option>
+                            {% endif %}
+                        {% endfor %}
+                    </select></label>
+                    <label>Workers needed<input type="number" id="add-staffing-workers-needed" min="0"></label>
+                    <button onclick="addStaffing()" class="btn btn-save">Save</button>
+                </div>
+            </div>
                     {% break %}
                 {% endif %}
             {% endfor -%}
@@ -175,20 +223,40 @@
             alert(result.success);
         }
 
-        //TODO: change to on-page prompt instead of a JS-prompt
+        async function deleteShift(id) {
+            const name = document.getElementById(`shift-name-${id}`).value;
+            if (!confirm(`Delete shift (${name})?`)) return;
+
+            const response = await fetch(`/api/shifts/${id}`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            //TODO: add a hover over flash message style to output success
+            if (result.success)
+            {
+                window.location.reload();
+            }
+        }
+
         async function addShift() {
-            const name = prompt('Shift name:');
-            const start = prompt('Start time (HH:MM):');
-            const end = prompt('End time (HH:MM):');
-            const shiftType = parseInt(prompt('ShiftType'), 0);
-            const shiftDayType = parseInt(prompt('ShiftDayType'), 0);
+            const name = document.getElementById('add-shift-name').value;
+            const start = document.getElementById('add-shift-start').value;
+            const end = document.getElementById('add-shift-end').value;
+            const shiftType = document.getElementById('add-shift-type').value;
+            const shiftDayType = document.getElementById('add-shift-day-type').value;
+            // clicking outside the dropdown saves; skip empty forms
+            if (!name || !start || !end) return;
 
             const response = await fetch('/api/shifts', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name: name, startTime: start, endTime: end,
-                                    shiftType: shiftType, shiftDayType: shiftDayType
-                 })
+                                    shiftType: parseInt(shiftType, 0), shiftDayType: parseInt(shiftDayType, 0) })
             });
             if (!response.ok) {
                 throw new Error(`Response status: ${response.status}`);
@@ -221,17 +289,42 @@
             alert(result.success);
         }
 
-        //TODO: change to on-page prompt instead of a JS-prompt
+        async function deleteCategory(id) {
+            //TODO: change to on-page prompt instead of a JS-prompt
+            const name = document.getElementById(`category-name-${id}`).value;
+            if (!confirm(`Delete category (${name})?`)) return;
+
+            const response = await fetch(`/api/categories/${id}`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            if (result.success)
+            {
+                window.location.reload();
+            }
+            else if (result.error)
+            {
+                //TODO: add a hover over flash message style to output errors
+                alert(result.error);
+            }
+        }
+
         async function addCategory() {
-            const name = prompt('Category name:');
-            const hours = parseInt(prompt('Hours:'), 0);
-            //TODO: change this to a dialog with a selection of options
-            const perWeek = parseInt(prompt('1. Per Week\n2. Per Month'), 2) === 1;
+            const name = document.getElementById('add-category-name').value;
+            const hours = document.getElementById('add-category-hours').value;
+            const perWeek = document.getElementById('add-category-perWeek').value;
+            // clicking outside the dropdown saves; skip empty forms
+            if (!name || hours === '') return;
 
             const response = await fetch('/api/categories', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, hours: hours, perWeek: perWeek })
+                body: JSON.stringify({ name, hours: parseInt(hours), perWeek: perWeek === 'true' })
             });
             if (!response.ok) {
                 throw new Error(`Response status: ${response.status}`);
@@ -265,23 +358,18 @@
             alert(result.success);
         }
 
-        //TODO: change to on-page prompt instead of a JS-prompt
         async function addStaffing() {
-            const shiftType = parseInt(prompt('Shift:\n'
-            {%- for shiftType in ShiftType -%}
-                {% if shiftType not in existingShiftTypes and shiftType | int != 0 %}
-                +'{{ shiftType | int }}: {{ shiftType.__str__() }}\n'
-                {% endif %}
-            {% endfor -%}
-            ));
-            const workersCount = parseInt(prompt('Workers needed:'), 0);
+            const shiftType = document.getElementById('add-staffing-shift-type').value;
+            const workersCount = document.getElementById('add-staffing-workers-needed').value;
+            // clicking outside the dropdown saves; skip empty forms
+            if (workersCount === '') return;
 
             const response = await fetch('/api/staffing', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    shiftType: shiftType,
-                    workersNeeded: workersCount
+                    shiftType: parseInt(shiftType),
+                    workersNeeded: parseInt(workersCount)
                 })
             });
 
@@ -296,6 +384,45 @@
                 window.location.reload();
             }
         }
+
+        // --- add dropdowns ---
+        // save functions run when their dropdown closes (toggle click or outside click)
+        const ADD_DROPDOWN_SAVES = {
+            'add-shift': addShift,
+            'add-category': addCategory,
+            'add-staffing': addStaffing
+        };
+
+        function closeAddDropdowns() {
+            document.querySelectorAll('.add-dropdown').forEach(el => {
+                if (el.hidden) return;
+
+                // closing a dropdown saves its pending changes
+                const save = ADD_DROPDOWN_SAVES[el.id];
+                if (save) save().catch(() => {});
+                el.hidden = true;
+            });
+        }
+
+        function toggleAddDropdown(dropdownId) {
+            const dropdown = document.getElementById(dropdownId);
+            const wasOpen = !dropdown.hidden;
+
+            // close any open dropdown (saving its changes)
+            closeAddDropdowns();
+
+            // clicking the toggle of an already open dropdown closes it again
+            if (wasOpen) return;
+
+            dropdown.hidden = false;
+        }
+
+        // clicking outside a dropdown closes it (saving any pending changes)
+        document.addEventListener('click', (event) => {
+            if (!event.target.closest('.add-dropdown-wrap')) {
+                closeAddDropdowns();
+            }
+        });
     </script>
 </body>
 </html>

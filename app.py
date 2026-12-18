@@ -16,6 +16,7 @@ from scheduler import Scheduler
 
 
 #TODO return valid response codes to every success/fail situation
+#TODO guard all api against melicious entries/api calls
 
 # Load configuration
 def load_config(config_file: str) -> dict:
@@ -210,7 +211,6 @@ def settings():
         shiftType: shiftTypeCounts.get(shiftType, 0)
         for shiftType in Database.Shift.ShiftType
     }
-    print(shiftTypeCounts)
 
     #TODO: find a less messy grouping of data
     return render_template('settings.html',
@@ -372,6 +372,13 @@ def update_shift_api(shift_id):
     return jsonify({'success': result})
 
 
+@app.route('/api/shifts/<int:shift_id>', methods=['DELETE'])
+@login_required
+def delete_shift_api(shift_id):
+    result = db.deleteShift(shift_id)
+    return jsonify({'success': result})
+
+
 @app.route('/api/categories', methods=['GET'])
 @login_required
 def get_categories_api():
@@ -383,7 +390,7 @@ def get_categories_api():
 @login_required
 def create_category_api():
     data = request.json
-    category_id = db.createCategory(data['name'], data['hours'], True)
+    category_id = db.createCategory(data['name'], data['hours'], data.get('perWeek', True))
     return jsonify({'id': category_id if category_id else -1}), 201
 
 
@@ -393,6 +400,16 @@ def update_category_api(category_id):
     data = request.json
     result = db.updateCategory(category_id, data['name'], data['hours'], data['perWeek'])
     return jsonify({'success': result, 'perWeek': data['perWeek'], 'type': str(type(data['perWeek']))})
+
+
+@app.route('/api/categories/<int:category_id>', methods=['DELETE'])
+@login_required
+def delete_category_api(category_id):
+    # a category still used by workers cannot be deleted
+    if db.categoryInUse(category_id):
+        return jsonify({'success': False, 'error': 'Category is used by workers and cannot be deleted.'})
+    result = db.deleteCategory(category_id)
+    return jsonify({'success': result})
 
 
 @app.route('/api/staffing', methods=['GET'])

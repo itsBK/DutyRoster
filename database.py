@@ -298,6 +298,7 @@ class Database:
         Database.Schedule.initTable(cursor)
         self.conn.commit()
 
+    #TODO: move all methods into their respective classes
     # User operations
     def createUser(self, username: str, password_hash: str, userType: User.UserType = User.UserType.NORMAL) -> Optional[int]:
         cursor = self.conn.cursor()
@@ -317,7 +318,7 @@ class Database:
             (newPasswordHash, 1, userId))
         self.conn.commit()
 
-        return True if result.rowcount > 0 else False
+        return result.rowcount > 0
 
 
     def getUser(self, username: str | None) -> Optional[Database.User]:
@@ -452,7 +453,24 @@ class Database:
             (newName, newHours, 1 if perWeek else 0, categoryId)
         )
         self.conn.commit()
-        return True if result.rowcount > 0 else False
+        return result.rowcount > 0
+
+    def categoryInUse(self, categoryId: int) -> bool:
+        ''':return: True if at least one worker is assigned to this category'''
+        cursor = self.conn.cursor()
+        row = cursor.execute(
+            "SELECT 1 FROM workers WHERE workerCategoryId = ? LIMIT 1", (categoryId,)
+        ).fetchone()
+        return row is not None
+
+    def deleteCategory(self, categoryId: int) -> bool:
+        ''':return: True on success (workers using the category must be moved first)'''
+        cursor = self.conn.cursor()
+        result = cursor.execute(
+            "DELETE FROM workerCategories WHERE id = ?", (categoryId,)
+        )
+        self.conn.commit()
+        return result.rowcount > 0
 
     # Shift operations
     def getShifts(self) -> List[Shift]:
@@ -481,7 +499,18 @@ class Database:
             (newName, startTime, endTime, shiftType, dayType, shiftId)
         )
         self.conn.commit()
-        return True if result.rowcount > 0 else False
+        return result.rowcount > 0
+
+    def deleteShift(self, shiftId: int) -> bool:
+        ''':return: True on success'''
+        cursor = self.conn.cursor()
+        # detach the shift from worker preferences and schedule entries before deleting it
+        cursor.execute("DELETE FROM workerShifts WHERE shiftId = ?", (shiftId,))
+        #TODO: make sure this line doesn't cause issues
+        cursor.execute("UPDATE schedule SET shiftId = NULL WHERE shiftId = ?", (shiftId,))
+        result = cursor.execute("DELETE FROM shifts WHERE id = ?", (shiftId,))
+        self.conn.commit()
+        return result.rowcount > 0
 
     # Schedule operations
     def getSchedule(self, year: int, month: int) -> Database.Schedule:
@@ -499,7 +528,7 @@ class Database:
             (workerId, dateStr, type, shiftId, 1 if userOverride else 0)
         )
         self.conn.commit()
-        return True if result.rowcount > 0 else False
+        return result.rowcount > 0
 
     # Staffing requirements
     def getStaffingRequirements(self) -> List[Dict]:
@@ -519,7 +548,7 @@ class Database:
             VALUES (?, ?)
         ''', (shiftType, workersNeeded))
         self.conn.commit()
-        return True if result.rowcount > 0 else False
+        return result.rowcount > 0
 
     def close(self):
         self.conn.close()

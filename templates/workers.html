@@ -73,7 +73,19 @@
                     </tbody>
                 </table>
             </div>
-            <button onclick="addWorker()" class="btn btn-add">Add Worker</button>
+            <div class="add-dropdown-wrap">
+                <button onclick="toggleAddDropdown('add-worker')" class="btn btn-add">Add Worker</button>
+                <div class="add-dropdown" id="add-worker" hidden>
+                    <label>Name<input type="text" id="add-worker-name"></label>
+                    <label>Employee Number<input type="number" id="add-worker-employee-number"></label>
+                    <label>Category<select id="add-worker-category">
+                        {% for cat in categories %}
+                        <option value="{{ cat.id }}">{{ cat.name }} ({{ cat.hours }}h)</option>
+                        {% endfor %}
+                    </select></label>
+                    <button onclick="addWorker()" class="btn btn-save">Save</button>
+                </div>
+            </div>
         </section>
     </main>
 
@@ -135,26 +147,24 @@
             }
         }
 
-        //TODO: change to on-page prompt instead of a JS-prompt
         async function addWorker() {
-            const name = prompt('Worker name:');
-            const employeeNumber = parseInt(prompt('Employee Number:'), 0);
-            const categoryId = parseInt(prompt('Category:\n'
-            {%- for category in categories -%}
-                +'{{ category.id }}: {{ category.name }} ({{ category.hours }}h)\n'
-            {% endfor -%}
-            ), 0);
+            const name = document.getElementById('add-worker-name').value;
+            const employeeNumber = document.getElementById('add-worker-employee-number').value;
+            const categoryId = document.getElementById('add-worker-category').value;
+            // clicking outside the dropdown saves; skip empty forms
+            if (!name) return;
 
             const response = await fetch('/api/workers', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     name: name,
-                    categoryId: categoryId,
-                    employeeNumber: employeeNumber
+                    categoryId: parseInt(categoryId, 10),
+                    employeeNumber: parseInt(employeeNumber, 10)
                  })
             });
             if (!response.ok) {
+                //TODO: maybe output the failure to user
                 throw new Error(`Response status: ${response.status}`);
             }
 
@@ -404,6 +414,43 @@
         document.addEventListener('click', (event) => {
             if (!event.target.closest('.shifts-cell')) {
                 closeShiftDropdowns(null);
+            }
+        });
+
+        // --- add worker dropdown ---
+        // the save function runs when the dropdown closes (toggle click or outside click)
+        const ADD_DROPDOWN_SAVES = {
+            'add-worker': addWorker
+        };
+
+        function closeAddDropdowns() {
+            document.querySelectorAll('.add-dropdown').forEach(el => {
+                if (el.hidden) return;
+
+                // closing the dropdown saves its pending changes
+                const save = ADD_DROPDOWN_SAVES[el.id];
+                if (save) save().catch(() => {});
+                el.hidden = true;
+            });
+        }
+
+        function toggleAddDropdown(dropdownId) {
+            const dropdown = document.getElementById(dropdownId);
+            const wasOpen = !dropdown.hidden;
+
+            // close any open dropdown (saving its changes)
+            closeAddDropdowns();
+
+            // clicking the toggle of an already open dropdown closes it again
+            if (wasOpen) return;
+
+            dropdown.hidden = false;
+        }
+
+        // clicking outside the dropdown closes it (saving any pending changes)
+        document.addEventListener('click', (event) => {
+            if (!event.target.closest('.add-dropdown-wrap')) {
+                closeAddDropdowns();
             }
         });
     </script>

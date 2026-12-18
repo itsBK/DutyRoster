@@ -75,13 +75,13 @@
                                 >{{ dayType.name }}</option>
                                 {% endfor %}
                             </select></td>
-                            <td><button onclick="saveShift({{ shift.id }})" class="btn btn-small">Save</button></td>
+                            <td><button onclick="saveShift({{ shift.id }})" class="btn btn-small btn-save">Save</button></td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-            <button onclick="addShift()" class="btn">Add Shift</button>
+            <button onclick="addShift()" class="btn btn-add">Add Shift</button>
         </section>
 
         <section class="settings-section">
@@ -105,13 +105,13 @@
                                 <option value="true"{% if category.perWeek %}selected{% endif %}>week</option>
                                 <option value="false"{% if not category.perWeek %}selected{% endif %}>month</option>
                             </select></td>
-                            <td><button onclick="saveCategory({{ category.id }})" class="btn btn-small">Save</button></td>
+                            <td><button onclick="saveCategory({{ category.id }})" class="btn btn-small btn-save">Save</button></td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-            <button onclick="addCategory()" class="btn">Add Category</button>
+            <button onclick="addCategory()" class="btn btn-add">Add Category</button>
         </section>
 
         <section class="settings-section">
@@ -144,7 +144,7 @@
 
             {%- for shiftType in ShiftType -%}
                 {% if shiftType not in existingShiftTypes and shiftType | int != 0 %}
-            <button onclick="addStaffing()" class="btn">Add staffing requirement</button>
+            <button onclick="addStaffing()" class="btn btn-add">Add staffing requirement</button>
                     {% break %}
                 {% endif %}
             {% endfor -%}

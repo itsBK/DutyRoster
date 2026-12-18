@@ -57,13 +57,13 @@ header {
     background: #f0f0f0;
 }
 
-.btn-primary {
+.btn-add {
     background: #007bff;
     color: white;
     border-color: #007bff;
 }
 
-.btn-primary:hover {
+.btn-add:hover {
     background: #0069d9;
 }
 
@@ -294,6 +294,11 @@ header {
 .btn-danger {
     color: #dc3545;
     border-color: #dc3545;
+}
+
+.btn-save {
+    background-color: #d4edda;
+    border-color: #73dd7e;
 }
 
 /* Worker shift chips (workers settings page) */

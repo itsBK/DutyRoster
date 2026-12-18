@@ -65,7 +65,7 @@
                             </td>
                             <td class="created-cell">{{ worker.createdAt }}</td>
                             <td>
-                                <button onclick="saveWorker({{ worker.id }})" class="btn btn-small">Save</button>
+                                <button onclick="saveWorker({{ worker.id }})" class="btn btn-small btn-save">Save</button>
                                 <button onclick="deleteWorker({{ worker.id }})" class="btn btn-small btn-danger">Delete</button>
                             </td>
                         </tr>
@@ -73,7 +73,7 @@
                     </tbody>
                 </table>
             </div>
-            <button onclick="addWorker()" class="btn btn-primary">Add Worker</button>
+            <button onclick="addWorker()" class="btn btn-add">Add Worker</button>
         </section>
     </main>
 

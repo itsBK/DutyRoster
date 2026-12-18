@@ -15,7 +15,7 @@ from database import Database, DayType
 from scheduler import Scheduler
 
 
-
+#TODO return valid response codes to every success/fail situation
 
 # Load configuration
 def load_config(config_file: str) -> dict:
@@ -268,16 +268,42 @@ def delete_worker_api(worker_id):
     return jsonify({'success': result})
 
 
+@app.route('/api/workers/<int:worker_id>/shifts', methods=['POST'])
+@login_required
+def add_worker_shift_api(worker_id):
+    data = request.json
+    result = db.addWorkerShift(
+        worker_id,
+        data['shiftId']
+    )
+    return jsonify({'success': result})
+
+
+@app.route('/api/workers/<int:worker_id>/shifts/<int:shift_id>', methods=['DELETE'])
+@login_required
+def remove_worker_shift_api(worker_id, shift_id):
+    result = db.removeWorkerShift(worker_id, shift_id)
+    return jsonify({'success': result})
+
+
+@app.route('/api/workers/<int:worker_id>/shifts/<int:shift_id>', methods=['PUT'])
+@login_required
+def update_worker_shift_api(worker_id, shift_id):
+    data = request.json
+    result = db.updateWorkerShift(
+        worker_id,
+        shift_id,
+        data.get('force', False),
+        data.get('preferred', False)
+    )
+    return jsonify({'success': result})
+
+
+#TODO: add vacation methods
 @app.route('/api/workers/<int:worker_id>/vacation', methods=['POST'])
 @login_required
 def set_vacation_api(worker_id):
     data = request.json
-    db.updateWorker(
-        worker_id,
-        on_vacation=data.get('on_vacation', 0),
-        vacation_start=data.get('vacation_start'),
-        vacation_end=data.get('vacation_end')
-    )
     return jsonify({'success': True})
 
 

@@ -27,7 +27,7 @@
                             <th>Employee Number</th>
                             <th>Category</th>
                             <th>Shifts</th>
-                            <th>Upcoming Vacation</th>
+                            <th>Created</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
@@ -43,24 +43,28 @@
                                     {% endfor %}
                                 </select>
                             </td>
-                            <td id="worker-shifts-{{ worker.id }}">
+                            <td class="shifts-cell" id="worker-shifts-{{ worker.id }}">
                                 {% for workerShift in get_worker_shifts(worker) %}
-                                <span {% if workerShift.force and workerShift.preferred -%}
-                                    class="shift-forced shift-preferred"
-                                    {%- elif workerShift.force -%}
-                                    class="shift-forced"
-                                    {%- elif workerShift.preferred -%}
-                                    class="shift-preferred"
-                                    {%- endif -%}
-                                >{{ workerShift.shift.name }}</span>
+                                <span class="shift-item">
+                                    <span class="shift-chip{% if workerShift.force %} shift-forced{% endif %}{% if workerShift.preferred %} shift-preferred{% endif %}"
+                                        data-shift-id="{{ workerShift.shiftId }}"
+                                        data-force="{{ 1 if workerShift.force else 0 }}"
+                                        data-preferred="{{ 1 if workerShift.preferred else 0 }}"
+                                        title="{{ workerShift.shift.name }} ({{ workerShift.shift.startTime }}&ndash;{{ workerShift.shift.endTime }})
+                                            {%- if workerShift.force %} &middot; forced{% endif %}
+                                            {%- if workerShift.preferred %} &middot; preferred{% endif %}"
+                                        onclick="toggleShiftAttributes(this)"
+                                    >{{ workerShift.shift.name }}</span>
+                                    <button type="button" class="shift-chip-remove" title="Remove shift"
+                                        onclick="removeWorkerShift({{ worker.id }}, {{ workerShift.shiftId }})">&#215;</button>
+                                </span>
                                 {% endfor %}
+                                <button type="button" class="shift-chip-add" title="Add shift"
+                                    onclick="toggleShiftPicker({{ worker.id }})">+</button>
+                                <div class="shift-picker" id="shift-picker-{{ worker.id }}" hidden></div>
                             </td>
+                            <td class="created-cell">{{ worker.createdAt }}</td>
                             <td>
-                                #TODO
-                                TBD
-                            </td>
-                            <td>
-                                <button onclick="" class="btn btn-small">Add Shift (#TODO)</button>
                                 <button onclick="saveWorker({{ worker.id }})" class="btn btn-small">Save</button>
                                 <button onclick="deleteWorker({{ worker.id }})" class="btn btn-small btn-danger">Delete</button>
                             </td>
@@ -74,12 +78,23 @@
     </main>
 
     <script>
+        // All shifts, embedded for the add-shift pickers
+        const SHIFTS = [
+            {%- for shift in shifts %}
+            {
+                id: {{ shift.id }},
+                name: {{ shift.name | tojson }},
+                startTime: {{ shift.startTime | tojson }},
+                endTime: {{ shift.endTime | tojson }}
+            }
+            {%- if not loop.last %},{% endif %}
+            {%- endfor %}
+        ];
+
         async function saveWorker(id) {
             const name = document.getElementById(`worker-name-${id}`).value;
             const employeeNumber = document.getElementById(`worker-employee-number-${id}`).value;
             const categoryId = document.getElementById(`worker-category-${id}`).value;
-            //TODO: make sure this workerShiftsList works correctly
-            const workerShiftsList = document.getElementById(`worker-shifts-${id}`).innerHTML;
 
             const response = await fetch(`/api/workers/${id}`, {
                 method: 'PUT',
@@ -150,6 +165,247 @@
                 window.location.reload();
             }
         }
+
+        // --- workerShifts handling ---
+        function getAssignedShiftIds(workerId) {
+            return new Set(
+                Array.from(document.querySelectorAll(`#worker-shifts-${workerId} .shift-chip`)) // get all shift-chip inside a shifts-cell with the specified id
+                    .map(chip => parseInt(chip.dataset.shiftId, 10))    // extract all shiftIds from the gathered chips
+            );  // return them as a Set/List
+        }
+
+        function renderShiftPicker(workerId) {
+            const picker = document.getElementById(`shift-picker-${workerId}`);
+            const assigned = getAssignedShiftIds(workerId);
+            picker.innerHTML = '';
+
+            const available = SHIFTS.filter(shift => !assigned.has(shift.id));
+            if (available.length === 0) {
+                const empty = document.createElement('div');
+                empty.className = 'shift-picker-empty';
+                empty.textContent = 'All shifts assigned';
+                picker.appendChild(empty);
+                return;
+            }
+
+            for (const shift of available) {
+                const option = document.createElement('div');
+                option.className = 'shift-option';
+                option.textContent = `${shift.name} (${shift.startTime}\u2013${shift.endTime})`;
+                option.onclick = () => addWorkerShift(workerId, shift.id);
+                picker.appendChild(option);
+            }
+        }
+
+        function closeShiftDropdowns(exceptElement) {
+            document.querySelectorAll('.shift-picker, .shift-attributes').forEach(el =>
+            {
+                if (el === exceptElement || el.hidden)
+                return;
+
+                // closing an attributes dropdown saves its pending changes
+                if (el.classList.contains('shift-attributes'))
+                {
+                    const chip = el.closest('.shift-item').querySelector(".shift-chip");
+                    saveShiftAttributes(chip).catch(() => {});
+                }
+                el.hidden = true;
+            });
+        }
+
+        function toggleShiftPicker(workerId) {
+            const picker = document.getElementById(`shift-picker-${workerId}`);
+            const wasHidden = picker.hidden;
+
+            closeShiftDropdowns(picker);
+
+            if (wasHidden) {
+                renderShiftPicker(workerId);
+                picker.hidden = false;
+            }
+        }
+
+        function createShiftAttributesDropdown(chip) {
+            const dropdown = document.createElement('div');
+            dropdown.className = 'shift-attributes';
+
+            const forceLabel = document.createElement('label');
+            const forceCheckbox = document.createElement('input');
+            forceCheckbox.type = 'checkbox';
+            forceCheckbox.className = 'shift-opt-force';
+            forceLabel.appendChild(forceCheckbox);
+            forceLabel.appendChild(document.createTextNode('forced'));
+
+            const preferredLabel = document.createElement('label');
+            const preferredCheckbox = document.createElement('input');
+            preferredCheckbox.type = 'checkbox';
+            preferredCheckbox.className = 'shift-opt-preferred';
+            preferredLabel.appendChild(preferredCheckbox);
+            preferredLabel.appendChild(document.createTextNode('preferred'));
+
+            forceCheckbox.checked = chip.dataset.force === '1'
+            preferredCheckbox.checked = chip.dataset.preferred === '1'
+
+            dropdown.appendChild(forceLabel);
+            dropdown.appendChild(preferredLabel);
+            dropdown.hidden = false;
+            return dropdown
+        }
+
+        function toggleShiftAttributes(chip) {
+            const item = chip.closest('.shift-item');
+            const dropdown = item.querySelector('.shift-attributes');
+            const isCurrentlyOpen = dropdown && !dropdown.hidden;
+
+            // close (and save) any open dropdown; clicking the open chip itself toggles it closed
+            closeShiftDropdowns(null);
+
+            if (isCurrentlyOpen) return;
+
+            if (!dropdown) {
+                item.appendChild(createShiftAttributesDropdown(chip));
+                return
+            }
+
+            // refresh checkbox states from the chip's saved data on every open
+            const openDropdown = item.querySelector('.shift-attributes');
+            openDropdown.querySelector('.shift-opt-force').checked = chip.dataset.force === '1';
+            openDropdown.querySelector('.shift-opt-preferred').checked = chip.dataset.preferred === '1';
+            openDropdown.hidden = false;
+        }
+
+        function updateShiftChipTitle(chip, force, preferred) {
+            const shift = SHIFTS.find(s => s.id === parseInt(chip.dataset.shiftId, 10));
+            if (!shift) return;
+            let title = `${shift.name} (${shift.startTime}\u2013${shift.endTime})`;
+            if (force) title += ' \u00B7 forced';
+            if (preferred) title += ' \u00B7 preferred';
+            chip.title = title;
+        }
+
+        function syncForcedChips(workerId, exceptShiftId) {
+            // only one shift per worker can be forced; keep every chip in sync
+            document.querySelectorAll(`#worker-shifts-${workerId} .shift-chip`).forEach(chip => {
+                if (parseInt(chip.dataset.shiftId, 10) === exceptShiftId)
+                    return;
+
+                chip.dataset.force = '0';
+                chip.classList.toggle('shift-forced', false);
+                updateShiftChipTitle(chip, false, chip.dataset.preferred === '1');
+            });
+        }
+
+        async function saveShiftAttributes(chip) {
+            const item = chip.closest('.shift-item');
+            const workerId = parseInt(item.closest('.shifts-cell').id.split('-').pop(), 10);
+            const shiftId = parseInt(chip.dataset.shiftId, 10);
+            const force = item.querySelector('.shift-opt-force').checked;
+            const preferred = item.querySelector('.shift-opt-preferred').checked;
+
+            const oldForce = chip.dataset.force === '1';
+            const oldPreferred  = chip.dataset.preferred  === '1';
+
+            // no changes
+            if (oldForce === force && oldPreferred === preferred)
+                return;
+
+            const response = await fetch(`/api/workers/${workerId}/shifts/${shiftId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ force: force, preferred: preferred })
+            });
+            //TODO: maybe show the user an error message
+            if (!response.ok) {
+                throw new Error(`Response status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            if (!result.success)
+                //TODO: maybe show the user an error message
+                return;
+
+            // update the chip (and all other chips' forced state) in place
+            chip.dataset.force = force ? '1' : '0';
+            chip.dataset.preferred = preferred ? '1' : '0';
+            chip.classList.toggle('shift-forced', force);
+            chip.classList.toggle('shift-preferred', preferred);
+            updateShiftChipTitle(chip, force, preferred);
+            if (force)
+                syncForcedChips(workerId, shiftId);
+        }
+
+        function createShiftItem(workerId, shift) {
+            const item = document.createElement('span');
+            item.className = 'shift-item';
+
+            const chip = document.createElement('span');
+            chip.className = 'shift-chip';
+            chip.dataset.shiftId = shift.id;
+            chip.dataset.force = '0';
+            chip.dataset.preferred = '0';
+            chip.title = `${shift.name} (${shift.startTime}\u2013${shift.endTime})`;
+            chip.textContent = shift.name;
+            chip.onclick = () => toggleShiftAttributes(chip);
+
+            const removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'shift-chip-remove';
+            removeBtn.title = 'Remove shift';
+            removeBtn.textContent = '\u00D7';
+            removeBtn.onclick = () => removeWorkerShift(workerId, shift.id);
+
+            item.appendChild(chip);
+            item.appendChild(removeBtn);
+            return item;
+        }
+
+        async function addWorkerShift(workerId, shiftId) {
+            const response = await fetch(`/api/workers/${workerId}/shifts`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ shiftId: shiftId })
+            });
+            if (!response.ok) {
+                //TODO: maybe show the user an error message
+                throw new Error(`Response status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            //TODO: maybe show the user an error message
+            if (!result.success) return;
+
+            const shift = SHIFTS.find(s => s.id === shiftId);
+            const cell = document.getElementById(`worker-shifts-${workerId}`);
+            cell.insertBefore(createShiftItem(workerId, shift), cell.querySelector('.shift-chip-add'));
+            renderShiftPicker(workerId);
+        }
+
+        async function removeWorkerShift(workerId, shiftId) {
+            const response = await fetch(`/api/workers/${workerId}/shifts/${shiftId}`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            if (!response.ok) {
+                //TODO: maybe show the user an error message
+                throw new Error(`Response status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            //TODO: maybe show the user an error message
+            if (!result.success) return;
+
+            const cell = document.getElementById(`worker-shifts-${workerId}`);
+            const item = cell.querySelector(`.shift-chip[data-shift-id="${shiftId}"]`)?.closest('.shift-item');
+            if (item) item.remove();
+            renderShiftPicker(workerId);
+        }
+
+        // clicking outside a shifts cell closes dropdowns (saving any open options)
+        document.addEventListener('click', (event) => {
+            if (!event.target.closest('.shifts-cell')) {
+                closeShiftDropdowns(null);
+            }
+        });
     </script>
 </body>
 </html>

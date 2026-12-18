@@ -6,6 +6,8 @@ from calendar import monthrange
 from typing import List, Dict, Optional
 
 
+#TODO: check every possible IntegrityError in all inserts/update (like addWorkerShift). Mostly only tables containing foreign keys
+
 class DayType(IntEnum):
     OFF = 0
     WORKING = 1
@@ -167,11 +169,12 @@ class Database:
                 return self.workerShifts
             
             result = cursor.execute('''
-                    SELECT ws.* FROM workerShifts ws
+                    SELECT ws.*, s.id, s.name, s.startTime, s.endTime, s.shiftType, s.dayType
+                    FROM workerShifts ws
                     LEFT JOIN shifts s
                     ON ws.shiftId = s.id
                     WHERE ws.workerId = ?
-                    ORDER BY s.startTime''', (self.id,)).fetchall()
+                    ORDER BY s.shiftType, s.startTime''', (self.id,)).fetchall()
             self.workerShifts = [Database.WorkerShift(row) for row in result]
             return self.workerShifts
 
@@ -378,6 +381,52 @@ class Database:
         result = cursor.execute(f"DELETE FROM workers WHERE id = ?", (workerId,))
         self.conn.commit()
         return result.rowcount > 0
+
+    # WorkerShift operations
+    # TODO: could be moved into Worker class and only need shiftId
+    def addWorkerShift(self, workerId: int, shiftId: int, force: bool = False, preferred: bool = False) -> bool:
+        cursor = self.conn.cursor()
+        try:
+            result = cursor.execute('''
+                INSERT OR IGNORE INTO workerShifts (workerId, shiftId, force, preferred)
+                VALUES (?, ?, ?, ?)''',
+                (workerId, shiftId, 1 if force else 0, 1 if preferred else 0))
+        except sqlite3.IntegrityError:
+            return False
+        # only one shift per worker can be forced
+        if result.rowcount > 0 and force:
+            self.clearAllWorkerShiftForceExcept(cursor, workerId, shiftId)
+        self.conn.commit()
+        return result.rowcount > 0
+
+    # TODO: could be moved into Worker class and only need shiftId
+    def removeWorkerShift(self, workerId: int, shiftId: int) -> bool:
+        cursor = self.conn.cursor()
+        result = cursor.execute('''
+            DELETE FROM workerShifts WHERE workerId = ? AND shiftId = ?''',
+            (workerId, shiftId))
+        self.conn.commit()
+        return result.rowcount > 0
+
+    # TODO: could be moved into Worker class and only need shiftId
+    def updateWorkerShift(self, workerId: int, shiftId: int, force: bool, preferred: bool) -> bool:
+        cursor = self.conn.cursor()
+        result = cursor.execute('''
+            UPDATE workerShifts SET force = ?, preferred = ?
+            WHERE workerId = ? AND shiftId = ?''',
+            (1 if force else 0, 1 if preferred else 0, workerId, shiftId))
+        # only one shift per worker can be forced: clear force on all other shifts
+        if result.rowcount > 0 and force:
+            self.clearAllWorkerShiftForceExcept(cursor, workerId, shiftId)
+        self.conn.commit()
+        return result.rowcount > 0
+
+    # TODO: could be moved into Worker class and only need shiftId
+    def clearAllWorkerShiftForceExcept(self, cursor: sqlite3.Cursor, workerId: int, shiftId: int):
+        cursor.execute('''
+            UPDATE workerShifts SET force = 0
+            WHERE workerId = ? AND shiftId != ?''',
+            (workerId, shiftId))
 
     # Category operations
     def getCategories(self) -> List[WorkerCategory]:

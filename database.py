@@ -240,6 +240,8 @@ class Database:
                 self._data[workerId][entry['date']] = Database.Schedule.Entry(dict(entry))
 
         def getEntriesBy(self, workerId: int) -> Dict[str, Entry]:
+            if workerId not in self._data.keys():
+                return {}
             return self._data[workerId]
 
         @staticmethod
@@ -531,7 +533,7 @@ class Database:
         return Database.Schedule(cursor, year, month)
 
     def setScheduleEntry(self, workerId: int, dateStr: str, type: DayType,
-                         shiftId: int, userOverride: bool) -> bool:
+                         shiftId: int | None = None, userOverride: bool = False) -> bool:
         ''':return: True on success'''
         cursor = self.conn.cursor()
         result = cursor.execute('''

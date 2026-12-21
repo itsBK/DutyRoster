@@ -245,7 +245,6 @@ def get_workers_api():
 def create_worker_api():
     data = request.json
     worker_id = db.createWorker(
-        #TODO: make sure they are received as int
         employeeNumber=data.get('employeeNumber', 0),
         name=data['name'],
         workerCategoryId=data['categoryId']

@@ -444,7 +444,7 @@ class Database:
     # Category operations
     def getCategories(self) -> List[WorkerCategory]:
         cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM workerCategories ORDER BY name, hours")
+        cursor.execute("SELECT * FROM workerCategories ORDER BY perWeek DESC, name, hours")
         return [Database.WorkerCategory(dict(row)) for row in cursor.fetchall()]
 
     def createCategory(self, name: str, hours: int, perWeek: bool) -> Optional[int]:

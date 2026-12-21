@@ -87,6 +87,18 @@ class Database:
             WEEKEND = 2
             BOTH = 3
 
+            def __str__(self) -> str:
+                match self:
+                    case self.UNDEFINED:
+                        return 'undefined'
+                    case self.WEEKDAY:
+                        return 'weekday'
+                    case self.WEEKEND:
+                        return 'weekend'
+                    case self.BOTH:
+                        return 'both'
+
+
         def __init__(self, dbRow: Dict):
             self.id: int = dbRow["id"]
             self.name: str = dbRow["name"]

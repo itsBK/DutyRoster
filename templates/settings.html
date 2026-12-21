@@ -63,16 +63,20 @@
                             <td><input type="time" value="{{ shift.endTime }}" id="shift-end-{{ shift.id }}"></td>
                             <td><select id="shift-type-{{ shift.id }}">
                                 {% for type in ShiftType %}
+                                {% if type | int != 0 %}
                                 <option value="{{ type | int }}"
                                     {% if type == shift.shiftType %}selected{% endif %}
-                                >{{ type.name }}</option>
+                                >{{ type | string }}</option>
+                                {% endif %}
                                 {% endfor %}
                             </select></td>
                             <td><select id="shift-day-type-{{ shift.id }}">
                                 {% for dayType in ShiftDayType %}
-                                <option value="{{ dayType }}"
+                                {% if dayType | int != 0 %}
+                                <option value="{{ dayType | int }}"
                                     {% if dayType == shift.dayType %}selected{% endif %}
-                                >{{ dayType.name }}</option>
+                                >{{ dayType | string }}</option>
+                                {% endif %}
                                 {% endfor %}
                             </select></td>
                             <td>
@@ -92,12 +96,16 @@
                     <label>End Time<input type="time" id="add-shift-end"></label>
                     <label>Shift Type<select id="add-shift-type">
                         {% for type in ShiftType %}
-                        <option value="{{ type | int }}">{{ type.name }}</option>
+                        {% if type | int != 0 %}
+                        <option value="{{ type | int }}">{{ type | string }}</option>
+                        {% endif %}
                         {% endfor %}
                     </select></label>
                     <label>Day Type<select id="add-shift-day-type">
                         {% for dayType in ShiftDayType %}
-                        <option value="{{ dayType }}">{{ dayType.name }}</option>
+                        {% if dayType | int != 0 %}
+                        <option value="{{ dayType | int }}">{{ dayType | string }}</option>
+                        {% endif %}
                         {% endfor %}
                     </select></label>
                     <button onclick="addShift()" class="btn btn-save">Save</button>
@@ -212,7 +220,7 @@
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name, startTime: start, endTime: end,
-                    shiftType: parseInt(shiftType, 0), shiftDayType: parseInt(shiftDayType, 0) })
+                    shiftType: parseInt(shiftType, 10), shiftDayType: parseInt(shiftDayType, 10) })
             });
             if (!response.ok) {
                 throw new Error(`Response status: ${response.status}`);
@@ -220,7 +228,7 @@
 
             const result = await response.json();
             //TODO: add a hover over flash message style to output success
-            alert(result.success);
+            // alert(result.success);
         }
 
         async function deleteShift(id) {
@@ -256,7 +264,7 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ name: name, startTime: start, endTime: end,
-                                    shiftType: parseInt(shiftType, 0), shiftDayType: parseInt(shiftDayType, 0) })
+                                    shiftType: parseInt(shiftType, 10), shiftDayType: parseInt(shiftDayType, 10) })
             });
             if (!response.ok) {
                 throw new Error(`Response status: ${response.status}`);
@@ -278,7 +286,7 @@
             const response = await fetch(`/api/categories/${id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, hours: parseInt(hours), perWeek: perWeek === 'true' })
+                body: JSON.stringify({ name, hours: parseInt(hours, 10), perWeek: perWeek === 'true' })
             });
             if (!response.ok) {
                 throw new Error(`Response status: ${response.status}`);
@@ -286,7 +294,7 @@
 
             const result = await response.json();
             //TODO: add a hover over flash message style to output success
-            alert(result.success);
+            // alert(result.success);
         }
 
         async function deleteCategory(id) {
@@ -310,7 +318,7 @@
             else if (result.error)
             {
                 //TODO: add a hover over flash message style to output errors
-                alert(result.error);
+                // alert(result.error);
             }
         }
 
@@ -324,7 +332,7 @@
             const response = await fetch('/api/categories', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, hours: parseInt(hours), perWeek: perWeek === 'true' })
+                body: JSON.stringify({ name, hours: parseInt(hours, 10), perWeek: perWeek === 'true' })
             });
             if (!response.ok) {
                 throw new Error(`Response status: ${response.status}`);
@@ -345,7 +353,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     shiftType: shiftType,
-                    workersNeeded: parseInt(workersCount)
+                    workersNeeded: parseInt(workersCount, 10)
                 })
             });
 
@@ -355,7 +363,7 @@
 
             const result = await response.json();
             //TODO: add a hover over flash message style to output success
-            alert(result.success);
+            // alert(result.success);
         }
 
         async function addStaffing() {
@@ -368,8 +376,8 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    shiftType: parseInt(shiftType),
-                    workersNeeded: parseInt(workersCount)
+                    shiftType: parseInt(shiftType, 10),
+                    workersNeeded: parseInt(workersCount, 10)
                 })
             });
 
@@ -386,7 +394,7 @@
         }
 
         // --- add dropdowns ---
-        // save functions run when their dropdown closes (toggle click or outside click)
+        // add functions run when their dropdown closes (toggle click or outside click)
         const ADD_DROPDOWN_SAVES = {
             'add-shift': addShift,
             'add-category': addCategory,

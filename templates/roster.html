@@ -71,8 +71,8 @@
                             onclick="editCell(this)"
                             oncontextmenu="event.preventDefault(); openVacationModal({{ worker.id }}, false)">
                             {% set cell = get_cell(worker, year, month, day, schedule) %}
-                            {% if cell and cell.shiftName %}
-                            <span class="shift-label">{{ cell.shiftName }}</span>
+                            {% if cell %}
+                            <span class="shift-label">{{ cell.type | string }}</span>
                             {% endif %}
                         </td>
                         {% endfor %}

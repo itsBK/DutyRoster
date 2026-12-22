@@ -1,22 +1,20 @@
 """Scheduling algorithm for duty roster planning."""
 from datetime import date, timedelta
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Tuple
 import random
-from database import Database
+from calendar import monthrange
+from database import Database, DayType
 
 
 class Scheduler:
     def __init__(self, db: Database):
         self.db = db
 
-    def get_days_in_month(self, year: int, month: int) -> List[date]:
+    @staticmethod
+    def getListOfDays(year: int, month: int) -> List[date]:
         """Get all dates in a month."""
-        if month == 12:
-            next_month = date(year + 1, 1, 1)
-        else:
-            next_month = date(year, month + 1, 1)
         start = date(year, month, 1)
-        end = next_month - timedelta(days=1)
+        end = date(year, month, monthrange(year, month)[1])
 
         days = []
         current = start
@@ -25,37 +23,105 @@ class Scheduler:
             current += timedelta(days=1)
         return days
 
-    def is_vacation_day(self, worker: Dict, day: date) -> bool:
-        """Check if a worker is on vacation on a given day."""
-        if not worker['on_vacation'] or not worker['vacation_start'] or not worker['vacation_end']:
-            return False
-        vacation_start = date.fromisoformat(worker['vacation_start'])
-        vacation_end = date.fromisoformat(worker['vacation_end'])
-        return vacation_start <= day <= vacation_end
+    #TODO: include holidays
+    @staticmethod
+    def workAndOffDays(year: int, month: int) -> Tuple[int, int]:
+        """:return: (workdaysCount, offdaysCount) NOT including holidays"""
+        startday, numOfDays = monthrange(year, month)
+        offDaysCount = numOfDays // 7 * 2
+        remaining = numOfDays % 7
 
-    def get_vacation_off_days(self, worker: Dict, month_days: List[date]) -> List[date]:
-        """Calculate mandatory off days before/after 5+ consecutive vacation days."""
-        if not worker['on_vacation'] or not worker['vacation_start'] or not worker['vacation_end']:
-            return []
+        if remaining > 0:
+            for i in range(remaining):
+                if (startday + i) % 7 >= 5:
+                    offDaysCount += 1
 
-        vacation_start = date.fromisoformat(worker['vacation_start'])
-        vacation_end = date.fromisoformat(worker['vacation_end'])
+        return numOfDays - offDaysCount, offDaysCount
 
-        # Check if vacation is 5 or more consecutive days
-        vacation_length = (vacation_end - vacation_start).days + 1
-        if vacation_length < 5:
-            return []
+    #TODO: test it more to be sure (test script testing/testingOffDays.py)
+    @staticmethod
+    def calculateOffdaysForVacation(vacationDays: List[date]) -> List[date]:
+        """
+        Calculate off days before/after consecutive vacation days.<br>
+        Vacation of 2-3 days gives a day before and after.<br>
+        Vacation of 4-5 days gives 2 days before and after.<br>
+        Vacation of 5+ days gives 2 days off for each 5 days of vacation + 1-2 days off.
 
-        # Add 2 days off before and after the vacation
+        :return: a list of off days only. It may be empty
+        """
+        vacation_groups: List[Tuple[date, date]] = []
+        start = None
+        last = None
+        numOfConsecutiveDays = 1
+
+        for current in vacationDays:
+            if not start:
+                start = current
+                last = current
+                numOfConsecutiveDays = 1
+                continue
+
+            if current - timedelta(days=numOfConsecutiveDays) == start:
+                numOfConsecutiveDays += 1
+                last = current
+                continue
+
+            vacation_groups.append((start, last))
+            start = current
+            last = current
+            numOfConsecutiveDays = 1
+
+        if start:
+            vacation_groups.append((start, vacationDays[-1]))
+
         off_days = set()
-        for i in range(1, 3):
-            day_before = vacation_start - timedelta(days=i)
-            day_after = vacation_end + timedelta(days=i)
-            off_days.add(day_before)
-            off_days.add(day_after)
+        for start, end in vacation_groups:
+            # Check if vacation days within a week to calculate off days
+            vacation_length = (end - start).days + 1
+            if vacation_length >= 4:
+                days = 2
+            elif vacation_length >= 2:
+                days = 1
+            else:
+                continue
 
-        return list(off_days)
+            # Add days off before and after each vacation week
+            for i in range(1, days + 1):
+                day_before = start - timedelta(days=i)
+                day_after = end + timedelta(days=i)
+                off_days.add(day_before)
+                off_days.add(day_after)
 
+        off_days = list(off_days)
+        off_days.sort()
+        return off_days
+
+
+
+    def isVacationDay(self, workerId: int, day: date) -> bool:
+        """Check if a worker is on vacation on a given day."""
+        cursor = self.db.conn.cursor()
+        row = cursor.execute("SELECT type FROM schedule WHERE workerId = ? AND date = ?", (workerId, day.isoformat())).fetchone()
+        return row and row["type"] == DayType.VACATION
+
+    def getWorkerVacation(self, workerId: int, monthStart: date, monthEnd: date) -> List[date]:
+        """:return: a list of date for a given month"""
+        cursor = self.db.conn.cursor()
+        rows = cursor.execute("""SELECT date FROM schedule
+            WHERE workerId = ? AND (type IN (?, ?)) AND (date BETWEEN ? AND ?)""",
+            (workerId, DayType.SPECIAL_VACATION, DayType.VACATION,
+             monthStart.isoformat(), monthEnd.isoformat())).fetchall()
+
+        if not rows:
+            return []
+
+        vacationDays = []
+        for row in rows:
+            vacationDays.append(date.fromisoformat(row["date"]))
+
+        return vacationDays
+
+    #TODO: continue here
     def get_weekday_count(self, day: date, month_days: List[date]) -> int:
         """Count how many work days this week for a given date."""
         # Find Monday of this week
@@ -69,7 +135,7 @@ class Scheduler:
                 count += 1
         return count
 
-    def generate_schedule(self, year: int, month: int) -> Dict[int, Dict]:
+    def generateSchedule(self, year: int, month: int) -> Dict[int, Dict]:
         """
         Generate schedule for the month.
         Returns dict of worker_id -> {status: 'ok'|'error', unassigned_days: int}
@@ -164,20 +230,20 @@ class Scheduler:
         # Validate and report
         return self.validate_schedule(year, month)
 
-    def validate_schedule(self, year: int, month: int) -> Dict[int, Dict]:
+    def validateSchedule(self, year: int, month: int) -> Dict[int, Dict]:
         """Validate the current schedule and return status for each worker."""
         workers = self.db.getWorkers()
-        month_days = self.get_days_in_month(year, month)
+        month_days = self.getListOfDays(year, month)
         schedule = self.db.getSchedule(year, month)
         results = {}
 
         for worker in workers:
-            worker_schedule = schedule.get(worker.id, {})
+            worker_schedule = schedule.getEntriesBy(worker.id)
 
             unassigned = 0
             for day in month_days:
                 date_str = day.isoformat()
-                if date_str not in worker_schedule:
+                if date_str not in worker_schedule.keys():
                     unassigned += 1
 
             if unassigned > 0:

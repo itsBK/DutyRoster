@@ -166,7 +166,7 @@ def roster():
     shifts = db.getShifts()
 
     # Calculate validation status
-    validation = scheduler.validate_schedule(year, month)
+    validation = scheduler.validateSchedule(year, month)
 
     # Calculate days in month
     _, days_in_month = calendar.monthrange(year, month)
@@ -327,7 +327,7 @@ def calculate_schedule_api():
     year = data.get('year', date.today().year)
     month = data.get('month', date.today().month)
 
-    results = scheduler.generate_schedule(year, month)
+    results = scheduler.generateSchedule(year, month)
 
     # Convert to serializable format
     results_serializable = {str(k): v for k, v in results.items()}

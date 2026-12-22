@@ -47,35 +47,32 @@ class Scheduler:
         Vacation of 4-5 days gives 2 days before and after.<br>
         Vacation of 5+ days gives 2 days off for each 5 days of vacation + 1-2 days off.
 
+        :param vacationDays: list of all vacation days.<br>
+                        (<b>WARNING:</b> must be weekdays only)
         :return: a list of off days only. It may be empty
         """
-        vacation_groups: List[Tuple[date, date]] = []
-        start = None
-        last = None
-        numOfConsecutiveDays = 1
+        def groupVacationWeeks(vacationDays: List[date]) -> List[Tuple[date, date]]:
+            """group consecutive vacation days together and get first and last date of every group"""
+            groups = []
+            start = last = None
 
-        for current in vacationDays:
-            if not start:
-                start = current
+            for current in vacationDays:
+                if start is None:
+                    start = current
+                elif current - last != timedelta(days=1):
+                    groups.append((start, last))
+                    start = current
+
                 last = current
-                numOfConsecutiveDays = 1
-                continue
 
-            if current - timedelta(days=numOfConsecutiveDays) == start:
-                numOfConsecutiveDays += 1
-                last = current
-                continue
+            if start is not None:
+                groups.append((start, last))
 
-            vacation_groups.append((start, last))
-            start = current
-            last = current
-            numOfConsecutiveDays = 1
+            return groups
 
-        if start:
-            vacation_groups.append((start, vacationDays[-1]))
-
-        off_days = set()
-        for start, end in vacation_groups:
+        off_days = set()    # must be a Set to avoid duplicates
+        lastEnd = None
+        for start, end in groupVacationWeeks(vacationDays):
             # Check if vacation days within a week to calculate off days
             vacation_length = (end - start).days + 1
             if vacation_length >= 4:
@@ -83,7 +80,7 @@ class Scheduler:
             elif vacation_length >= 2:
                 days = 1
             else:
-                continue
+                days = 0
 
             # Add days off before and after each vacation week
             for i in range(1, days + 1):
@@ -91,6 +88,13 @@ class Scheduler:
                 day_after = end + timedelta(days=i)
                 off_days.add(day_before)
                 off_days.add(day_after)
+
+            # on the off-chance that a friday and a monday are picked as vacation
+            # the weekend in-between will be set as free too
+            if lastEnd and start - lastEnd == timedelta(days=3):
+                off_days.add(lastEnd + timedelta(days=1))
+                off_days.add(lastEnd + timedelta(days=2))
+            lastEnd = end
 
         off_days = list(off_days)
         off_days.sort()

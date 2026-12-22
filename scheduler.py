@@ -7,6 +7,18 @@ from database import Database, DayType
 
 
 class Scheduler:
+
+    class WorkerProfile:
+
+        def __init__(self):
+            self.assignedCount = 0
+            self.offdaysCount = 0
+            self.weekend1Assigned = False
+            self.weekend2Assigned = False
+            self.preferredShiftAssigned = True
+            self.currentPriority = 1
+
+
     def __init__(self, db: Database):
         self.db = db
 
@@ -38,7 +50,7 @@ class Scheduler:
 
         return numOfDays - offDaysCount, offDaysCount
 
-    #TODO: test it more to be sure (test script testing/testingOffDays.py)
+    #TODO: split into multiple functions
     @staticmethod
     def calculateOffdaysForVacation(vacationDays: List[date]) -> List[date]:
         """
@@ -125,70 +137,48 @@ class Scheduler:
 
         return vacationDays
 
-    #TODO: continue here
-    def get_weekday_count(self, day: date, month_days: List[date]) -> int:
-        """Count how many work days this week for a given date."""
-        # Find Monday of this week
-        week_start = day - timedelta(days=day.weekday())
-        # Find Friday of this week
-        week_end = week_start + timedelta(days=4)
-
-        count = 0
-        for d in month_days:
-            if week_start <= d <= week_end:
-                count += 1
-        return count
-
     def generateSchedule(self, year: int, month: int) -> Dict[int, Dict]:
         """
         Generate schedule for the month.
         Returns dict of worker_id -> {status: 'ok'|'error', unassigned_days: int}
         """
-        workers = self.db.get_workers()
-        shifts = self.db.get_shifts()
-        month_days = self.get_days_in_month(year, month)
+        workers = self.db.getWorkers()
+        shifts = self.db.getShifts()
+        days = self.getListOfDays(year, month)
 
+        # Cannot schedule without shifts
         if not shifts:
-            # Cannot schedule without shifts
             results = {}
             for worker in workers:
-                results[worker['id']] = {'status': 'error', 'unassigned_days': len(month_days)}
+                results[worker.id] = {'status': 'error', 'unassigned_days': len(days)}
             return results
 
-        # Clear previous auto-generated schedule (keep user overrides)
-        start_date = date(year, month, 1)
-        end_date = month_days[-1]
+        # Clear previous auto-generated schedule (keep overrides)
+        startDate = days[0]
+        endDate = days[-1]
         cursor = self.db.conn.cursor()
-        cursor.execute('DELETE FROM schedule WHERE date >= ? AND date <= ? AND user_override = 0',
-                       (start_date.isoformat(), end_date.isoformat()))
+        cursor.execute('''DELETE FROM schedule WHERE date BETWEEN (? AND ?) AND overrideBy = ?''',
+                       (startDate.isoformat(), endDate.isoformat(), Database.Schedule.OverrideBy.NONE))
         self.db.conn.commit()
 
         # For each day, schedule workers
-        for day in month_days:
-            day_type = 'weekday' if day.weekday() < 5 else 'weekend'
+        for day in days:
+            dayType = Database.Shift.ShiftDayType.weekday(day)
 
             for worker in workers:
-                worker_id = worker['id']
-                date_str = day.isoformat()
+                day_iso = day.isoformat()
 
-                # Skip if already scheduled by user override
-                cursor.execute('SELECT id, shift_id FROM schedule WHERE worker_id = ? AND date = ?',
-                               (worker_id, date_str))
+                # Skip if:
+                # 1. Vacation set.
+                # 2. already scheduled by user override
+                # 3. already set as off because of Vacation
+                cursor.execute('SELECT id, shiftId FROM schedule WHERE workerId = ? AND date = ? AND overrideBy != ?',
+                               (worker.id, day_iso, Database.Schedule.OverrideBy.NONE))
                 row = cursor.fetchone()
                 if row:
                     continue
 
-                # Check vacation
-                if self.is_vacation_day(worker, day):
-                    self.db.set_schedule_entry(worker_id, date_str, None, 'vacation')
-                    continue
-
-                # Check vacation off days
-                off_days = self.get_vacation_off_days(worker, month_days)
-                if day in off_days:
-                    self.db.set_schedule_entry(worker_id, date_str, None, 'off')
-                    continue
-
+                #TODO: continue here
                 # Check consecutive work days (max 5 per week)
                 week_start = day - timedelta(days=day.weekday())
                 week_end = week_start + timedelta(days=4)

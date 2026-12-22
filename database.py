@@ -87,6 +87,14 @@ class Database:
             WEEKEND = 2
             BOTH = 3
 
+            @classmethod
+            def weekday(cls, date: date):
+                """:return: day type"""
+                if date.weekday() < 5:
+                    return cls.WEEKDAY
+                else:
+                    return cls.WEEKEND
+
             def __str__(self) -> str:
                 match self:
                     case self.UNDEFINED:
@@ -207,12 +215,21 @@ class Database:
 
 
     class Schedule:
+        class OverrideBy(IntEnum):
+            NONE = 0
+            DAYOFF_VACATION = 1
+            """day-off set by vacation calculation.<br>
+            <b>INFO:</b> can be erased by Scheduler if offdays are more than allowed within a month"""
+            USER = 2
+            """vacation days and forced shifts are user-override"""
+
+
         class Entry:
             def __init__(self, dbRow: Dict):
                 self.id: int = dbRow["id"]
                 self.type: DayType = DayType(dbRow["type"])
                 self.shiftId: int = dbRow["shiftId"]
-                self.userOverride: bool = dbRow["userOverride"] == 1
+                self.overrideBy: Database.Schedule.OverrideBy = dbRow["overrideBy"]
 
         def __init__(self, cursor: sqlite3.Cursor, year: int, month: int):
             startDate = date(year, month, 1)
@@ -253,7 +270,7 @@ class Database:
                     date DATE NOT NULL,
                     type INTEGER DEFAULT 0,             -- 0:off, 1:working, 2:sick, 3:vacation, 4:specialVacation
                     shiftId INTEGER DEFAULT NULL,
-                    userOverride INTEGER DEFAULT 0,     -- boolean
+                    overrideBy INTEGER DEFAULT 0,       -- 0:none, 1:dayoff_vacation, 2:user
         
                     UNIQUE(workerId, date),
                     FOREIGN KEY(workerId) REFERENCES workers(id),
@@ -533,13 +550,13 @@ class Database:
         return Database.Schedule(cursor, year, month)
 
     def setScheduleEntry(self, workerId: int, dateStr: str, type: DayType,
-                         shiftId: int | None = None, userOverride: bool = False) -> bool:
+                         shiftId: int | None = None, overrideBy: Schedule.OverrideBy = Schedule.OverrideBy.NONE) -> bool:
         ''':return: True on success'''
         cursor = self.conn.cursor()
         result = cursor.execute('''
-            INSERT OR REPLACE INTO schedule (workerId, date, type, shiftId, userOverride)
+            INSERT OR REPLACE INTO schedule (workerId, date, type, shiftId, overrideBy)
             VALUES (?, ?, ?, ?, ?)''',
-            (workerId, dateStr, type, shiftId, 1 if userOverride else 0)
+            (workerId, dateStr, type, shiftId, overrideBy)
         )
         self.conn.commit()
         return result.rowcount > 0

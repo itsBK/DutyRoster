@@ -299,6 +299,12 @@ def update_worker_shift_api(worker_id, shift_id):
 
 
 #TODO: add vacation methods
+#TODO: when adding vacation days:
+#        1. strip weekdays from weekends
+#        2. add only weekdays as vacation
+#        3. add weekends + dayoffs buffer as dayoffs using Scheduler.calculateOffdaysForVacation()
+#        4. dayoffs added by Scheduler.calculateOffdaysForVacation() should have overrideBy = DAYOFF_VACATION
+#        5. (important): vacation/special_vacation/sick set should have overrideBy = USER
 @app.route('/api/workers/<int:worker_id>/vacation', methods=['POST'])
 @login_required
 def set_vacation_api(worker_id):
@@ -315,7 +321,7 @@ def set_schedule_api():
         dateStr=data['date'],
         type=data.get('type', DayType.WORKING),
         shiftId=data.get('shiftId'),
-        userOverride=data.get('userOverride', False)
+        overrideBy=data.get('overrideBy', Database.Schedule.OverrideBy.NONE)
     )
     return jsonify({'success': True})
 

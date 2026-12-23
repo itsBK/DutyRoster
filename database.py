@@ -17,16 +17,18 @@ class DayType(IntEnum):
 
     def __str__(self) -> str:
         match self:
-            case DayType.WORKING:
-                return 'working'
-            case DayType.VACATION:
-                return 'vacation'
-            case DayType.SPECIAL_VACATION:
-                return 'special vacation'
             case DayType.OFF:
                 return 'X'
+            case DayType.WORKING:
+                return 'Working'
+
             case DayType.SICK:
-                return 'sick'
+                return 'Sick'
+
+            case DayType.VACATION:
+                return 'Vacation'
+            case DayType.SPECIAL_VACATION:
+                return 'Special vacation'
 
 
 class Database:
@@ -86,14 +88,6 @@ class Database:
             WEEKDAY = 1
             WEEKEND = 2
             BOTH = 3
-
-            @classmethod
-            def weekday(cls, date: date):
-                """:return: day type"""
-                if date.weekday() < 5:
-                    return cls.WEEKDAY
-                else:
-                    return cls.WEEKEND
 
             def __str__(self) -> str:
                 match self:
@@ -218,18 +212,36 @@ class Database:
         class OverrideBy(IntEnum):
             NONE = 0
             DAYOFF_VACATION = 1
-            """day-off set by vacation calculation.<br>
-            <b>INFO:</b> can be erased by Scheduler if offdays are more than allowed within a month"""
+            """dayoff set by vacation calculation.<br>
+            <b>INFO:</b> can be erased by Scheduler if dayoffs are more than allowed within a month"""
             USER = 2
             """vacation days and forced shifts are user-override"""
-
 
         class Entry:
             def __init__(self, dbRow: Dict):
                 self.id: int = dbRow["id"]
+                self.workerId : int = dbRow["workerId"]
+                self.date : date = date.fromisoformat(dbRow["date"])
                 self.type: DayType = DayType(dbRow["type"])
                 self.shiftId: int = dbRow["shiftId"]
                 self.overrideBy: Database.Schedule.OverrideBy = dbRow["overrideBy"]
+
+        class StaffingRequirements:
+            def __init__(self, dbRows: List[Dict]):
+                self.entries: Dict[Database.Shift.ShiftType, int] = {}
+                for dbRow in dbRows:
+                    self.entries[Database.Shift.ShiftType(dbRow["shiftType"])] = int(dbRow["workersNeeded"])
+
+            @staticmethod
+            def initTable(cursor: sqlite3.Cursor):
+            # Staffing requirements table
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS staffingRequirements (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        shiftType INTEGER UNIQUE DEFAULT 0,        -- 0:undefined, 1:early, 2:middle, 3:late, 4:special
+                        workersNeeded INTEGER NOT NULL
+                    )
+                ''')
 
         def __init__(self, cursor: sqlite3.Cursor, year: int, month: int):
             startDate = date(year, month, 1)
@@ -254,7 +266,7 @@ class Database:
                 workerId = entry['workerId']
                 if workerId not in self._data:
                     self._data[workerId] = {}
-                self._data[workerId][entry['date']] = Database.Schedule.Entry(dict(entry))
+                self._data[workerId][entry['date']] = Database.Schedule.Entry(entry)
 
         def getEntriesBy(self, workerId: int) -> Dict[str, Entry]:
             if workerId not in self._data.keys():
@@ -278,15 +290,7 @@ class Database:
                 )
             ''')
 
-            #TODO: maybe move this into a seperate class
-            # Staffing requirements table
-            cursor.execute('''
-                CREATE TABLE IF NOT EXISTS staffingRequirements (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    shiftType INTEGER UNIQUE DEFAULT 0,        -- 0:undefined, 1:early, 2:middle, 3:late, 4:special
-                    workersNeeded INTEGER NOT NULL
-                )
-            ''')
+            Database.Schedule.StaffingRequirements.initTable(cursor)
 
 
 
@@ -359,26 +363,26 @@ class Database:
         cursor = self.conn.cursor()
         cursor.execute("SELECT * FROM users WHERE username = ?", (username,))
         row = cursor.fetchone()
-        return Database.User(dict(row)) if row else None
+        return Database.User(row) if row else None
 
     def getUserById(self, userId: int) -> Optional[Dict]:
         cursor = self.conn.cursor()
         cursor.execute("SELECT * FROM users WHERE id = ?", (userId,))
-        row = cursor.fetchone()
-        return dict(row) if row else None
+        row: Dict = cursor.fetchone()
+        return row if row else None
 
 
     # Worker operations
     def getWorkers(self) -> List[Worker]:
         cursor = self.conn.cursor()
         cursor.execute('SELECT * FROM workers ORDER BY name')
-        return [Database.Worker(dict(row)) for row in cursor.fetchall()]
+        return [Database.Worker(row) for row in cursor.fetchall()]
 
     def getWorker(self, workerId: int) -> Optional[Worker]:
         cursor = self.conn.cursor()
         cursor.execute("SELECT * FROM workers WHERE id = ?", (workerId,))
         row = cursor.fetchone()
-        return Database.Worker(dict(row)) if row else None
+        return Database.Worker(row) if row else None
 
     def createWorker(self, employeeNumber: int, name: str, workerCategoryId: int) -> Optional[int]:
         cursor = self.conn.cursor()
@@ -464,7 +468,7 @@ class Database:
     def getCategories(self) -> List[WorkerCategory]:
         cursor = self.conn.cursor()
         cursor.execute("SELECT * FROM workerCategories ORDER BY perWeek DESC, name, hours")
-        return [Database.WorkerCategory(dict(row)) for row in cursor.fetchall()]
+        return [Database.WorkerCategory(row) for row in cursor.fetchall()]
 
     def createCategory(self, name: str, hours: int, perWeek: bool) -> Optional[int]:
         ''':param perWeek: hours goal per week or per month'''
@@ -508,7 +512,7 @@ class Database:
         """ordered by shiftType, startTime"""
         cursor = self.conn.cursor()
         result = cursor.execute("SELECT * FROM shifts ORDER BY shiftType, startTime")
-        return [Database.Shift(dict(row)) for row in result.fetchall()]
+        return [Database.Shift(row) for row in result.fetchall()]
 
     def createShift(self, name: str, startTime: str, endTime: str, shiftType: Shift.ShiftType, dayType: Shift.ShiftDayType) -> Optional[int]:
         cursor = self.conn.cursor()
@@ -549,8 +553,15 @@ class Database:
         cursor = self.conn.cursor()
         return Database.Schedule(cursor, year, month)
 
+    def getScheduleEntry(self, workerId: int, dateStr: str) -> Optional[Schedule.Entry]:
+        ''':return: the schedule entry row as dict, or None if nothing is set for that day'''
+        cursor = self.conn.cursor()
+        row = cursor.execute("SELECT * FROM schedule WHERE workerId = ? AND date = ?",
+                             (workerId, dateStr)).fetchone()
+        return self.Schedule.Entry(row) if row else None
+
     def setScheduleEntry(self, workerId: int, dateStr: str, type: DayType,
-                         shiftId: int | None = None, overrideBy: Schedule.OverrideBy = Schedule.OverrideBy.NONE) -> bool:
+                         shiftId: int | None = None, overrideBy = Schedule.OverrideBy.NONE) -> bool:
         ''':return: True on success'''
         cursor = self.conn.cursor()
         result = cursor.execute('''
@@ -562,15 +573,10 @@ class Database:
         return result.rowcount > 0
 
     # Staffing requirements
-    def getStaffingRequirements(self) -> List[Dict]:
+    def getStaffingRequirements(self) -> Database.Schedule.StaffingRequirements:
         cursor = self.conn.cursor()
-        result = cursor.execute("SELECT * FROM staffingRequirements ORDER BY shiftType")
-
-        def addShiftName(row: Dict) -> Dict:
-            row['shiftTypeStr'] = str(Database.Shift.ShiftType(row['shiftType']))
-            return row
-
-        return [addShiftName(dict(row)) for row in result.fetchall()]
+        result = cursor.execute("SELECT * FROM staffingRequirements ORDER BY shiftType").fetchall()
+        return self.Schedule.StaffingRequirements(result)
 
     def setStaffingRequirement(self, shiftType: Shift.ShiftType, workersNeeded: int) -> bool:
         cursor = self.conn.cursor()

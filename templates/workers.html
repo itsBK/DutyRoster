@@ -67,6 +67,7 @@
                             <td>
                                 <button onclick="saveWorker({{ worker.id }})" class="btn btn-small btn-save">Save</button>
                                 <button onclick="deleteWorker({{ worker.id }})" class="btn btn-small btn-danger">Delete</button>
+                                <button onclick="openAbsenceModel({{ worker.id }}, '{{ worker.name }}')" class="btn btn-small">Absence</button>
                             </td>
                         </tr>
                         {% endfor %}
@@ -88,6 +89,29 @@
             </div>
         </section>
     </main>
+
+    <!-- absence popup: centered above all other elements -->
+    <div class="modal" id="absence-modal" hidden>
+        <div class="modal-content">
+            <h3 id="absence-modal-title">Planned absences</h3>
+            <div class="absence-list" id="absence-list"></div>
+            <div class="absence-form">
+                <label>Type
+                    <select id="absence-form-type">
+                        {%- for value in absenceValues %}
+                        <option value="{{ value | int }}">{{ value | string }}</option>
+                        {%- endfor %}
+                    </select>
+                </label>
+                <label>From<input type="date" id="absence-form-start"></label>
+                <label>To<input type="date" id="absence-form-end"></label>
+                <div class="absence-form-buttons">
+                    <button onclick="addAbsence()" class="btn btn-small btn-save">Add absence</button>
+                    <button onclick="closeAbsenceModal()" class="btn btn-small">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <script>
         // All shifts, embedded for the add-shift pickers
@@ -451,6 +475,110 @@
         document.addEventListener('click', (event) => {
             if (!event.target.closest('.add-dropdown-wrap')) {
                 closeAddDropdowns();
+            }
+        });
+
+        // --- absence handling ---
+        const ABSENCE_TYPE_LABELS = {
+            {%- for value in absenceValues %}
+            {{ value | int }}: '{{ value | string }}'
+            {%- if not loop.last %},{% endif -%}
+            {% endfor %}
+        };
+        let absenceWorkerId = null;
+
+        async function openAbsenceModel(workerId, workerName) {
+            absenceWorkerId = workerId;
+            document.getElementById('absence-modal-title').textContent = `Planned absences \u2013 ${workerName}`;
+            document.getElementById('absence-form-start').value = '';
+            document.getElementById('absence-form-end').value = '';
+            document.getElementById('absence-modal').hidden = false;
+            await refreshAbsenceList();
+        }
+
+        function closeAbsenceModal() {
+            document.getElementById('absence-modal').hidden = true;
+        }
+
+        async function refreshAbsenceList() {
+            const response = await fetch(`/api/workers/${absenceWorkerId}/absences`);
+            if (!response.ok) {
+                //TODO: maybe show the user an error message
+                throw new Error(`Response status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            renderAbsenceList(result.absences);
+        }
+
+        function renderAbsenceList(absences) {
+            const list = document.getElementById('absence-list');
+            list.innerHTML = '';
+
+            if (absences.length === 0) {
+                const empty = document.createElement('div');
+                empty.className = 'absence-empty';
+                empty.textContent = 'No planned absences';
+                list.appendChild(empty);
+                return;
+            }
+
+            for (const absence of absences) {
+                const item = document.createElement('div');
+                item.className = 'absence-item';
+
+                const typeChip = document.createElement('span');
+                typeChip.textContent = ABSENCE_TYPE_LABELS[absence.type];
+                const absenceTypeAsClass = ABSENCE_TYPE_LABELS[absence.type].toLowerCase().replace(' ', '-');
+                typeChip.className = `absence-type absence-type-${absenceTypeAsClass}`;
+
+                const range = document.createElement('span');
+                range.className = 'absence-range';
+                const start = new Date(`${absence.start}T00:00:00`).toLocaleDateString();
+                const end = new Date(`${absence.end}T00:00:00`).toLocaleDateString();
+                range.textContent = absence.start === absence.end
+                    ? `${start} (${absence.days} day)`
+                    : `${start} \u2013 ${end} (${absence.days} days)`;
+
+                item.appendChild(typeChip);
+                item.appendChild(range);
+                list.appendChild(item);
+            }
+        }
+
+        async function addAbsence() {
+            const type = document.getElementById('absence-form-type').value;
+            const start = document.getElementById('absence-form-start').value;
+            const end = document.getElementById('absence-form-end').value;
+            if (!start || !end) return;
+            if (end < start) {
+                alert('End date must not be before the start date.');
+                return;
+            }
+
+            const response = await fetch(`/api/workers/${absenceWorkerId}/absence`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type: type, start: start, end: end })
+            });
+            if (!response.ok) {
+                //TODO: maybe show the user an error message
+                throw new Error(`Response status: ${response.status}`);
+            }
+
+            const result = await response.json();
+            //TODO: add a hover over flash message style to output fails
+            if (!result.success) return;
+
+            document.getElementById('absence-form-start').value = '';
+            document.getElementById('absence-form-end').value = '';
+            await refreshAbsenceList();
+        }
+
+        // clicking the dark backdrop closes the absence popup
+        document.getElementById('absence-modal').addEventListener('click', (event) => {
+            if (event.target === document.getElementById('absence-modal')) {
+                closeAbsenceModal();
             }
         });
     </script>

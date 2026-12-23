@@ -12,7 +12,7 @@ class Scheduler:
 
         def __init__(self):
             self.assignedCount = 0
-            self.offdaysCount = 0
+            self.dayoffsCount = 0
             self.weekend1Assigned = False
             self.weekend2Assigned = False
             self.preferredShiftAssigned = True
@@ -37,81 +37,165 @@ class Scheduler:
 
     #TODO: include holidays
     @staticmethod
-    def workAndOffDays(year: int, month: int) -> Tuple[int, int]:
-        """:return: (workdaysCount, offdaysCount) NOT including holidays"""
+    def workAndDayoffs(year: int, month: int) -> Tuple[int, int]:
+        """:return: (workdaysCount, dayoffsCount) NOT including holidays"""
         startday, numOfDays = monthrange(year, month)
-        offDaysCount = numOfDays // 7 * 2
+        dayoffsCount = numOfDays // 7 * 2
         remaining = numOfDays % 7
 
         if remaining > 0:
             for i in range(remaining):
                 if (startday + i) % 7 >= 5:
-                    offDaysCount += 1
+                    dayoffsCount += 1
 
-        return numOfDays - offDaysCount, offDaysCount
+        return numOfDays - dayoffsCount, dayoffsCount
 
-    #TODO: split into multiple functions
     @staticmethod
-    def calculateOffdaysForVacation(vacationDays: List[date]) -> List[date]:
+    def groupDays(days: List[date]) -> List[Tuple[int, date, date]]:
         """
-        Calculate off days before/after consecutive vacation days.<br>
+        Group consecutive days together and get first and last date of every group.
+
+        :param: :days: (must be sorted)
+        :return: list of (daycount, first, last) tuples
+        """
+        groups = []
+        start = last = None
+        count = 0
+
+        for current in days:
+            if start is None:
+                start = current
+            elif current - last != timedelta(days=1):
+                groups.append((count, start, last))
+                start = current
+                count = 0
+
+            last = current
+            count += 1
+
+        if start is not None:
+            groups.append((count, start, last))
+
+        return groups
+
+    @staticmethod
+    def combineVacationWeeks(vacationGroups: List[Tuple[int, date, date]]):
+        """
+        Combine consecutive vacation weeks into a bigger group without counting weekends
+
+        :param: :vacationGroups: list of (daycount, first, last) tuples
+        :return: list of (daycount, first, last) tuples
+        """
+        groups = []
+        lastCount = 0
+        lastCount = lastStart = lastEnd = None
+        for count, start, end in vacationGroups:
+            if not lastCount or not lastStart or not lastEnd:
+                lastCount = count
+                lastStart = start
+                lastEnd = end
+                continue
+    
+            if (start - lastEnd).days == 3 and (lastEnd.weekday() == 4) and (start.weekday() == 0):
+                lastCount += count
+                lastEnd = end
+    
+            else:
+                groups.append((
+                    lastCount,
+                    lastStart,
+                    lastEnd
+                ))
+                lastCount = count
+                lastStart = start
+                lastEnd = end
+    
+        if lastStart:
+            groups.append((lastCount, lastStart, lastEnd))
+        return groups
+
+    @staticmethod
+    def calculateDayoffsForVacation(vacationDays: List[date]) -> List[date]:
+        """
+        Calculate dayoffs before/after consecutive vacation days.<br>
         Vacation of 2-3 days gives a day before and after.<br>
         Vacation of 4-5 days gives 2 days before and after.<br>
-        Vacation of 5+ days gives 2 days off for each 5 days of vacation + 1-2 days off.
+        Vacation of 5+ days gives 2 dayoffs for each 5 days of vacation + 1-2 dayoffs.
 
         :param vacationDays: list of all vacation days.<br>
                         (<b>WARNING:</b> must be weekdays only)
-        :return: a list of off days only. It may be empty
+        :return: a list of dayoffs only. It may be empty
         """
-        def groupVacationWeeks(vacationDays: List[date]) -> List[Tuple[date, date]]:
-            """group consecutive vacation days together and get first and last date of every group"""
-            groups = []
-            start = last = None
 
-            for current in vacationDays:
-                if start is None:
-                    start = current
-                elif current - last != timedelta(days=1):
-                    groups.append((start, last))
-                    start = current
-
-                last = current
-
-            if start is not None:
-                groups.append((start, last))
-
-            return groups
-
-        off_days = set()    # must be a Set to avoid duplicates
+        dayoffs = set()    # must be a Set to avoid duplicates
         lastEnd = None
-        for start, end in groupVacationWeeks(vacationDays):
-            # Check if vacation days within a week to calculate off days
-            vacation_length = (end - start).days + 1
+        for vacation_length, start, end in Scheduler.groupDays(vacationDays):
+            print("length:", vacation_length, ", start:", start, ", end:", end)
+            # Check if vacation days within a week to calculate dayoffs
             if vacation_length >= 4:
-                days = 2
+                dayoffsCount = 2
             elif vacation_length >= 2:
-                days = 1
+                dayoffsCount = 1
             else:
-                days = 0
+                dayoffsCount = 0
 
-            # Add days off before and after each vacation week
-            for i in range(1, days + 1):
+            # Add dayoffs before and after each vacation week
+            for i in range(1, dayoffsCount + 1):
                 day_before = start - timedelta(days=i)
                 day_after = end + timedelta(days=i)
-                off_days.add(day_before)
-                off_days.add(day_after)
+                dayoffs.add(day_before)
+                dayoffs.add(day_after)
 
             # on the off-chance that a friday and a monday are picked as vacation
             # the weekend in-between will be set as free too
             if lastEnd and start - lastEnd == timedelta(days=3):
-                off_days.add(lastEnd + timedelta(days=1))
-                off_days.add(lastEnd + timedelta(days=2))
+                dayoffs.add(lastEnd + timedelta(days=1))
+                dayoffs.add(lastEnd + timedelta(days=2))
             lastEnd = end
 
-        off_days = list(off_days)
-        off_days.sort()
-        return off_days
+        dayoffs = list(dayoffs)
+        dayoffs.sort()
+        return dayoffs
 
+    #TODO: maybe move to Worker/Schedule class in database.py
+    def getWorkerAbsences(self, workerId: int) -> List[Dict]:
+        """
+        Get grouped planned absences (sick, vacation, special vacation) for a worker.
+        Consecutive absence workdays are grouped together; only first and last date
+        plus the number of planned days are returned (weekends within a range are excluded
+        from the count).
+        """
+        cursor = self.db.conn.cursor()
+        rows = cursor.execute("""SELECT date, type FROM schedule
+            WHERE workerId = ? AND type IN (?, ?, ?)
+            ORDER BY date""",
+            (workerId, DayType.SICK, DayType.VACATION, DayType.SPECIAL_VACATION)).fetchall()
+
+        absenceDaysByType: Dict[DayType, List[date]] = {
+            DayType.SICK: [],
+            DayType.VACATION: [],
+            DayType.SPECIAL_VACATION: []
+        }
+        for row in rows:
+            absenceDaysByType[DayType(row["type"])].append(date.fromisoformat(row["date"]))
+
+        absences = []
+        for absenceType, days in absenceDaysByType.items():
+            groups = self.groupDays(days)
+
+            if absenceType in [DayType.VACATION, DayType.SPECIAL_VACATION]:
+                groups = Scheduler.combineVacationWeeks(groups)
+
+            for dayCount, start, end in groups:
+                absences.append({
+                    'type': int(absenceType),
+                    'start': start.isoformat(),
+                    'end': end.isoformat(),
+                    'days': dayCount
+                })
+
+        absences.sort(key=lambda a: (a['start'], a['end']))
+        return absences
 
 
     def isVacationDay(self, workerId: int, day: date) -> bool:

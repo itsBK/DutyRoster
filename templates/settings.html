@@ -164,26 +164,24 @@
                 <table class="settings-table">
                     <thead>
                         <tr>
-                            {% for entry in staffing %}
-                            <td>{{ entry["shiftTypeStr"] }}</td>
+                            {% for shiftType in staffing.entries %}
+                            <td>{{ shiftType | string }}</td>
                             {% endfor %}
                         </tr>
                     </thead>
                     <tbody>
                         <tr>
-                            {% for entry in staffing %}
+                            {% for shiftType in staffing.entries %}
                             <td><input type='number' min='0'
-                                    onchange='saveStaffing({{ entry["id"] }}, {{ entry["shiftType"] }})'
-                                    id='staffing-workers-needed-{{ entry["id"] }}'
-                                    value='{{ entry["workersNeeded"] }}' /></td>
+                                    onchange='saveStaffing({{ shiftType | int }})'
+                                    id='staffing-workers-needed-{{ shiftType | int }}'
+                                    value='{{ staffing.entries[shiftType] }}' /></td>
                             {% endfor %}
                         </tr>
                     </tbody>
                 </table>
             </div>
-            {% set existingShiftTypes = staffing | selectattr('shiftType', 'defined')
-                                                 | map(attribute='shiftType')
-                                                 | list %}
+            {% set existingShiftTypes = staffing.entries.keys() %}
 
             {%- for shiftType in ShiftType -%}
                 {% if shiftType not in existingShiftTypes and shiftType | int != 0 %}
@@ -346,8 +344,8 @@
             }
         }
 
-        async function saveStaffing(id, shiftType) {
-            const workersCount = document.getElementById(`staffing-workers-needed-${id}`).value;
+        async function saveStaffing(shiftType) {
+            const workersCount = document.getElementById(`staffing-workers-needed-${shiftType}`).value;
             const response = await fetch('/api/staffing', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

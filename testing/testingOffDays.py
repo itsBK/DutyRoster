@@ -140,9 +140,9 @@ for i in range(len(vacationDaysLists2)):
             (id, vacationDay, DayType.VACATION))
         asDates.append(date.fromisoformat(vacationDay))
 
-    for offDay in Scheduler.calculateOffdaysForVacation(asDates):
+    for dayoff in Scheduler.calculateDayoffsForVacation(asDates):
         cursor.execute("""INSERT OR IGNORE INTO schedule(workerId, date, type)
                                         VALUES(?, ?, ?)""",
-            (id, offDay.isoformat(), DayType.OFF))
+            (id, dayoff.isoformat(), DayType.OFF))
 
     print("insertion success")

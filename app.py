@@ -2,7 +2,7 @@
 import json
 import os
 from collections import Counter
-from datetime import date
+from datetime import date, timedelta
 from functools import wraps
 from typing import List
 from dotenv import load_dotenv
@@ -194,6 +194,7 @@ def workers():
     return render_template('workers.html',
                            workers=workers,
                            shifts=shifts,
+                           absenceValues=[DayType.SICK, DayType.VACATION, DayType.SPECIAL_VACATION],
                            categories=categories)
 
 
@@ -298,32 +299,100 @@ def update_worker_shift_api(worker_id, shift_id):
     return jsonify({'success': result})
 
 
-#TODO: add vacation methods
-#TODO: when adding vacation days:
-#        1. strip weekdays from weekends
-#        2. add only weekdays as vacation
-#        3. add weekends + dayoffs buffer as dayoffs using Scheduler.calculateOffdaysForVacation()
-#        4. dayoffs added by Scheduler.calculateOffdaysForVacation() should have overrideBy = DAYOFF_VACATION
-#        5. (important): vacation/special_vacation/sick set should have overrideBy = USER
-@app.route('/api/workers/<int:worker_id>/vacation', methods=['POST'])
+@app.route('/api/workers/<int:worker_id>/absences', methods=['GET'])
 @login_required
-def set_vacation_api(worker_id):
+def get_worker_absences_api(worker_id):
+    """Get the grouped planned absences (sick, vacation, special vacation) of a worker."""
+    return jsonify({'absences': scheduler.getWorkerAbsences(worker_id)})
+
+
+@app.route('/api/workers/<int:worker_id>/absence', methods=['POST'])
+@login_required
+def set_absence_api(worker_id):
+    """
+    Add planned absences (sick, vacation, special vacation) to the schedule table.
+    1. sick days may be set on any day of the week.
+    2. vacation/special_vacation must only be workdays: weekends are stripped from
+       the chosen range and only workdays within it are added as vacation days.
+    3. all added absence days have overrideBy = USER.
+    4. for vacation/special_vacation the weekends + dayoff buffer returned by
+       Scheduler.calculateDayoffsForVacation() are added as dayoffs with
+       overrideBy = DAYOFF_VACATION, without overwriting entries already set by the user.
+    """
     data = request.json
-    return jsonify({'success': True})
+    absenceType = data.get('type')
+    try:
+        start = date.fromisoformat(data['start'])
+        end = date.fromisoformat(data['end'])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({'success': False, 'error': 'invalid absence data'}), 400
+
+    if absenceType is None:
+        return jsonify({'success': False, 'error': 'unknown absence type'}), 400
+
+    absenceType = DayType(int(absenceType))
+    if absenceType not in [DayType.SICK, DayType.VACATION, DayType.SPECIAL_VACATION]:
+        return jsonify({'success': False, 'error': 'absence type not allowed'}), 400
+    if end < start:
+        return jsonify({'success': False, 'error': 'end date is before start date'}), 400
+    if db.getWorker(worker_id) is None:
+        return jsonify({'success': False, 'error': 'worker not found'}), 404
+
+    days: List[date] = []
+    current = start
+    while current <= end:
+        days.append(current)
+        current += timedelta(days=1)
+
+    # sick can be set on any day; vacation/special vacation only on workdays
+    absenceDays = days if absenceType == DayType.SICK else [d for d in days if d.weekday() < 5]
+
+    for day in absenceDays:
+        db.setScheduleEntry(worker_id, day.isoformat(), absenceType, None,
+                            Database.Schedule.OverrideBy.USER)
+
+    dayoffCount = 0
+    if absenceType != DayType.SICK:
+        for day in Scheduler.calculateDayoffsForVacation(absenceDays):
+            existing = db.getScheduleEntry(worker_id, day.isoformat())
+            # never overwrite entries already set by the user (vacation, sick, forced shifts)
+            if existing and existing.overrideBy == Database.Schedule.OverrideBy.USER:
+                continue
+            db.setScheduleEntry(worker_id, day.isoformat(), DayType.OFF, None,
+                                Database.Schedule.OverrideBy.DAYOFF_VACATION)
+            dayoffCount += 1
+
+    return jsonify({'success': True, 'absenceDays': len(absenceDays), 'dayoffs': dayoffCount})
 
 
 @app.route('/api/schedule', methods=['POST'])
 @login_required
 def set_schedule_api():
     data = request.json
-    db.setScheduleEntry(
-        workerId=data['workerId'],
-        dateStr=data['date'],
-        type=data.get('type', DayType.WORKING),
-        shiftId=data.get('shiftId'),
-        overrideBy=data.get('overrideBy', Database.Schedule.OverrideBy.NONE)
-    )
-    return jsonify({'success': True})
+
+    workerId = data.get('workerId')
+    dateStr = data.get('date')
+    if not workerId or not dateStr:
+        return jsonify({'success': False, 'error': 'workerId and date are required'}), 400
+    if db.getWorker(workerId) is None:
+        return jsonify({'success': False, 'error': 'worker not found'}), 404
+    try:
+        date.fromisoformat(dateStr)
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'error': 'invalid date'}), 400
+
+    try:
+        dayType = DayType(int(data.get('type', DayType.WORKING)))
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'error': 'invalid type'}), 400
+
+    try:
+        overrideBy = Database.Schedule.OverrideBy(int(data.get('overrideBy', Database.Schedule.OverrideBy.NONE)))
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'error': 'invalid overrideBy'}), 400
+
+    success = db.setScheduleEntry(workerId, dateStr, dayType, data.get('shiftId'), overrideBy)
+    return jsonify({'success': success})
 
 
 @app.route('/api/schedule/calculate', methods=['POST'])
@@ -415,13 +484,6 @@ def delete_category_api(category_id):
         return jsonify({'success': False, 'error': 'Category is used by workers and cannot be deleted.'})
     result = db.deleteCategory(category_id)
     return jsonify({'success': result})
-
-
-@app.route('/api/staffing', methods=['GET'])
-@login_required
-def get_staffing_api():
-    requirements = db.getStaffingRequirements()
-    return jsonify(requirements)
 
 
 @app.route('/api/staffing', methods=['POST'])

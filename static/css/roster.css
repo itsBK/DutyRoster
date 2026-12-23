@@ -274,6 +274,91 @@ header {
     max-width: 400px;
 }
 
+.modal[hidden] {
+    display: none; /* the hidden attribute must win over display: flex */
+}
+
+/* Absence popup (workers page) */
+.absence-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    max-height: 220px;
+    overflow-y: auto;
+    margin-bottom: 0.75rem;
+}
+
+.absence-empty {
+    font-size: 0.8rem;
+    color: #666;
+    padding: 0.25rem 0;
+}
+
+.absence-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.375rem 0.5rem;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    font-size: 0.8rem;
+}
+
+.absence-type {
+    padding: 0.125rem 0.5rem;
+    border-radius: 4px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.absence-type-sick {
+    background: #ffd93d;
+    color: #333;
+}
+
+.absence-type-vacation {
+    background: #ff6b6b;
+    color: #fff;
+}
+
+.absence-type-special-vacation {
+    background: #6f42c1;
+    color: #fff;
+}
+
+.absence-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    border-top: 1px solid #ddd;
+    padding-top: 0.75rem;
+    font-size: 0.875rem;
+}
+
+.absence-form label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.absence-form input,
+.absence-form select {
+    flex: 1;
+    padding: 0.25rem;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    font-size: 0.875rem;
+}
+
+.absence-form-buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
 .shift-option {
     padding: 0.5rem;
     margin: 0.25rem 0;

@@ -180,15 +180,18 @@
         async function assignShift(workerId, day, shiftId, status) {
             const dateStr = `${currentYear}-${String(currentMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
+            // status strings map to the DayType enum values
+            const dayTypes = { 'off': 0, 'working': 1, 'sick': 2, 'vacation': 3, 'special vacation': 4 };
+
             await fetch('/api/schedule', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    worker_id: workerId,
+                    workerId: workerId,
                     date: dateStr,
-                    shift_id: shiftId,
-                    status: status,
-                    user_override: true
+                    shiftId: shiftId,
+                    type: dayTypes[status],
+                    overrideBy: 2 // USER
                 })
             });
 
@@ -236,15 +239,13 @@
             const start = document.getElementById('vacationStart').value;
             const end = document.getElementById('vacationEnd').value;
 
-            await fetch(`/api/workers/${vacationWorkerId}/vacation`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    on_vacation: isOnVacation ? 1 : 0,
-                    vacation_start: start || null,
-                    vacation_end: end || null
-                })
-            });
+            if (isOnVacation && start && end) {
+                await fetch(`/api/workers/${vacationWorkerId}/absence`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ type: 'vacation', start: start, end: end })
+                });
+            }
 
             window.location.href = `/?year=${currentYear}&month=${currentMonth}`;
         }

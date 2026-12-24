@@ -67,7 +67,7 @@
                             <td>
                                 <button onclick="saveWorker({{ worker.id }})" class="btn btn-small btn-save">Save</button>
                                 <button onclick="deleteWorker({{ worker.id }})" class="btn btn-small btn-danger">Delete</button>
-                                <button onclick="openAbsenceModel({{ worker.id }}, '{{ worker.name }}')" class="btn btn-small">Absence</button>
+                                <button onclick="openAbsenceModal({{ worker.id }}, '{{ worker.name }}')" class="btn btn-small">Absence</button>
                             </td>
                         </tr>
                         {% endfor %}
@@ -487,7 +487,7 @@
         };
         let absenceWorkerId = null;
 
-        async function openAbsenceModel(workerId, workerName) {
+        async function openAbsenceModal(workerId, workerName) {
             absenceWorkerId = workerId;
             document.getElementById('absence-modal-title').textContent = `Planned absences \u2013 ${workerName}`;
             document.getElementById('absence-form-start').value = '';

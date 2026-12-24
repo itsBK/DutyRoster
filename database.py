@@ -18,7 +18,7 @@ class DayType(IntEnum):
     def __str__(self) -> str:
         match self:
             case DayType.OFF:
-                return 'X'
+                return 'Off'
             case DayType.WORKING:
                 return 'Working'
 
@@ -29,6 +29,22 @@ class DayType(IntEnum):
                 return 'Vacation'
             case DayType.SPECIAL_VACATION:
                 return 'Special vacation'
+
+    #TODO: per-language display
+    def displayed(self) -> str:
+        match self:
+            case DayType.OFF:
+                return 'X'
+            case DayType.WORKING:
+                return 'Working'
+
+            case DayType.SICK:
+                return 'K'
+
+            case DayType.VACATION:
+                return 'U'
+            case DayType.SPECIAL_VACATION:
+                return 'SU'
 
 
 class Database:
@@ -571,6 +587,20 @@ class Database:
         )
         self.conn.commit()
         return result.rowcount > 0
+
+    def deleteScheduleEntries(self, workerId: int, absenceType: DayType, startDate: date, endDate: date) -> int:
+        """
+        Delete all assigned days of worker within a date range.
+
+        :return: number of entries (days) deleted
+        """
+        cursor = self.conn.cursor()
+        result = cursor.execute(
+            "DELETE FROM schedule WHERE workerId = ? AND type = ? AND date BETWEEN ? AND ?",
+            (workerId, absenceType, startDate.isoformat(), endDate.isoformat())
+        )
+        self.conn.commit()
+        return result.rowcount
 
     # Staffing requirements
     def getStaffingRequirements(self) -> Database.Schedule.StaffingRequirements:

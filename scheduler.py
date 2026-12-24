@@ -79,7 +79,7 @@ class Scheduler:
         return groups
 
     @staticmethod
-    def combineVacationWeeks(vacationGroups: List[Tuple[int, date, date]]):
+    def groupVacationWeeks(vacationGroups: List[Tuple[int, date, date]]):
         """
         Combine consecutive vacation weeks into a bigger group without counting weekends
 
@@ -130,8 +130,7 @@ class Scheduler:
         dayoffs = set()    # must be a Set to avoid duplicates
         lastEnd = None
         for vacation_length, start, end in Scheduler.groupDays(vacationDays):
-            print("length:", vacation_length, ", start:", start, ", end:", end)
-            # Check if vacation days within a week to calculate dayoffs
+            # Check if vacation length within a week to calculate dayoffs
             if vacation_length >= 4:
                 dayoffsCount = 2
             elif vacation_length >= 2:
@@ -157,13 +156,15 @@ class Scheduler:
         dayoffs.sort()
         return dayoffs
 
-    #TODO: maybe move to Worker/Schedule class in database.py
-    def getWorkerAbsences(self, workerId: int) -> List[Dict]:
+    def getWorkerAbsences(self, workerId: int, fromDate: date | None = None) -> List[Dict]:
         """
         Get grouped planned absences (sick, vacation, special vacation) for a worker.
         Consecutive absence workdays are grouped together; only first and last date
         plus the number of planned days are returned (weekends within a range are excluded
         from the count).
+
+        :param fromDate: if set, only absence days on or after this date are considered
+                         (e.g. today for upcoming absences only)
         """
         cursor = self.db.conn.cursor()
         rows = cursor.execute("""SELECT date, type FROM schedule
@@ -177,14 +178,17 @@ class Scheduler:
             DayType.SPECIAL_VACATION: []
         }
         for row in rows:
-            absenceDaysByType[DayType(row["type"])].append(date.fromisoformat(row["date"]))
+            absenceDay = date.fromisoformat(row["date"])
+            if fromDate is not None and absenceDay < fromDate:
+                continue
+            absenceDaysByType[DayType(row["type"])].append(absenceDay)
 
         absences = []
         for absenceType, days in absenceDaysByType.items():
             groups = self.groupDays(days)
 
             if absenceType in [DayType.VACATION, DayType.SPECIAL_VACATION]:
-                groups = Scheduler.combineVacationWeeks(groups)
+                groups = Scheduler.groupVacationWeeks(groups)
 
             for dayCount, start, end in groups:
                 absences.append({

@@ -87,7 +87,7 @@ def get_cell(worker: Database.Worker, year, month, day, schedule: Database.Sched
 def get_cell_status(worker: Database.Worker, year, month, day, schedule):
     """Get status class for a schedule cell."""
     cell = get_cell(worker, year, month, day, schedule)
-    return str(cell.type) if cell else ''
+    return str(cell.type).lower().replace(' ', '-') if cell else ''
 
 def get_worker_shifts(worker: Database.Worker):
     return worker.getShifts(db.conn.cursor())
@@ -302,9 +302,26 @@ def update_worker_shift_api(worker_id, shift_id):
 @app.route('/api/workers/<int:worker_id>/absences', methods=['GET'])
 @login_required
 def get_worker_absences_api(worker_id):
-    """Get the grouped planned absences (sick, vacation, special vacation) of a worker."""
-    return jsonify({'absences': scheduler.getWorkerAbsences(worker_id)})
+    """
+    Get the grouped planned absences (sick, vacation, special vacation) of a worker.<br>
 
+    :param: :from: Optional query parameter 'from' (ISO date) limits the result to absence days
+    on or after that date (e.g. today for upcoming absences only).
+    """
+    fromDate = None
+    fromParam = request.args.get('from')
+    if fromParam:
+        try:
+            fromDate = date.fromisoformat(fromParam)
+        except ValueError:
+            return jsonify({'success': False, 'error': 'invalid date'}), 400
+
+    return jsonify({'absences': scheduler.getWorkerAbsences(worker_id, fromDate)})
+
+
+#TODO: move into a centralized file for all constant values
+# absence types accepted by the absence endpoint
+ABSENCE_TYPES = [DayType.SICK, DayType.VACATION, DayType.SPECIAL_VACATION]
 
 @app.route('/api/workers/<int:worker_id>/absence', methods=['POST'])
 @login_required
@@ -320,19 +337,15 @@ def set_absence_api(worker_id):
        overrideBy = DAYOFF_VACATION, without overwriting entries already set by the user.
     """
     data = request.json
-    absenceType = data.get('type')
     try:
+        absenceType =  DayType(int(data.get('type')))
         start = date.fromisoformat(data['start'])
         end = date.fromisoformat(data['end'])
     except (KeyError, TypeError, ValueError):
         return jsonify({'success': False, 'error': 'invalid absence data'}), 400
 
-    if absenceType is None:
+    if absenceType not in ABSENCE_TYPES:
         return jsonify({'success': False, 'error': 'unknown absence type'}), 400
-
-    absenceType = DayType(int(absenceType))
-    if absenceType not in [DayType.SICK, DayType.VACATION, DayType.SPECIAL_VACATION]:
-        return jsonify({'success': False, 'error': 'absence type not allowed'}), 400
     if end < start:
         return jsonify({'success': False, 'error': 'end date is before start date'}), 400
     if db.getWorker(worker_id) is None:
@@ -365,6 +378,29 @@ def set_absence_api(worker_id):
     return jsonify({'success': True, 'absenceDays': len(absenceDays), 'dayoffs': dayoffCount})
 
 
+@app.route('/api/workers/<int:worker_id>/absence', methods=['DELETE'])
+@login_required
+def delete_absence_api(worker_id):
+    """Delete planned absences (sick, vacation, special vacation) of a worker within a date range."""
+    data = request.json
+    try:
+        absenceType = DayType(int(data.get('type')))
+        start = date.fromisoformat(data['start'])
+        end = date.fromisoformat(data['end'])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({'success': False, 'error': 'invalid absence data'}), 400
+
+    if absenceType not in ABSENCE_TYPES:
+        return jsonify({'success': False, 'error': 'unknown absence type'}), 400
+    if end < start:
+        return jsonify({'success': False, 'error': 'end date is before start date'}), 400
+    if db.getWorker(worker_id) is None:
+        return jsonify({'success': False, 'error': 'worker not found'}), 404
+
+    deletedCount = db.deleteScheduleEntries(worker_id, absenceType, start, end)
+    return jsonify({'success': True, 'deleted': deletedCount})
+
+
 @app.route('/api/schedule', methods=['POST'])
 @login_required
 def set_schedule_api():
@@ -372,7 +408,7 @@ def set_schedule_api():
 
     workerId = data.get('workerId')
     dateStr = data.get('date')
-    if not workerId or not dateStr:
+    if workerId is None or not dateStr:
         return jsonify({'success': False, 'error': 'workerId and date are required'}), 400
     if db.getWorker(workerId) is None:
         return jsonify({'success': False, 'error': 'worker not found'}), 404
